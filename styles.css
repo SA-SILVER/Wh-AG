@@ -293,7 +293,11 @@ body:has(.ov.on) .toast.on{transform:translateX(-50%)}
 .stat.kpi.k2 div{cursor:pointer}
 .stat.kpi.k2 div:nth-child(-n+2){padding:16px 12px}
 .stat.kpi.k2 div:nth-child(-n+2) b{font-size:30px}
-.stat.kpi.k2 div:nth-child(n+3) b{font-size:20px}
+.stat.kpi.k2 div:nth-child(n+3){padding:12px 10px}
+.stat.kpi.k2 div:nth-child(n+3) b{font-size:24px}
+.stat.kpi.k2 div{text-align:center;align-items:center}
+.stat.kpi.k2 > div > span:first-child{justify-content:center}
+.stat.kpi.k2 .mbar{width:100%}
 .stat.kpi.k2 b small{font-size:17px;font-weight:700}
 .stat.kpi.k2 span.sub{font-size:13px;color:var(--muted)}
 .stat.kpi.k2 div.inc span:first-child::before{background:#7CC9A4}

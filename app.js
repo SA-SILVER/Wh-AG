@@ -1230,7 +1230,8 @@ function openSheet(build, opts = {}) {
   ov.innerHTML = `<div class="sheet" role="dialog"></div>`;
   document.body.appendChild(ov);
   const sh = ov.firstChild, e = {ov, sh, build, opts};
-  stack.push(e); e.paint = () => { sh.innerHTML = build(e); };
+  // a window that is drawn again keeps its own scroll position
+  stack.push(e); e.paint = () => { const st = sh.scrollTop; sh.innerHTML = build(e); sh.scrollTop = st; };
   e.paint(); opts.mount && opts.mount(sh, e);
   requestAnimationFrame(() => ov.classList.add('on'));
   ov.addEventListener('click', ev => { if (ev.target === ov) closeSheet(e); });
@@ -2046,7 +2047,10 @@ async function doExport(from, to, inclOpen) {
 
 /* =============== events =============== */
 const ACT = {
-  view: el => { if (el.dataset.rv) S.rv = el.dataset.rv; S.view = el.dataset.v; stack.slice().forEach(e => closeSheet(e)); window.scrollTo(0, 0); render(); },
+  view: el => {
+    // the screen we leave is remembered with its scroll position, so "הקודם" brings back exactly that spot
+    if (el.dataset.v !== S.view) { S.vhist = (S.vhist || []).slice(-19); S.vhist.push({v: S.view, rv: S.rv, y: window.scrollY}); }
+    if (el.dataset.rv) S.rv = el.dataset.rv; S.view = el.dataset.v; stack.slice().forEach(e => closeSheet(e)); window.scrollTo(0, 0); render(); },
   'go-review': () => ACT.view({dataset: {v: 'review'}}),
   month: el => { S.month = addM(S.month, +el.dataset.k); render(); },
   import: () => $('#f-chat').click(),
@@ -2197,12 +2201,14 @@ document.addEventListener('keydown', onUser, true);
 window.addEventListener('popstate', () => {
   guardActive = false;
   if (stack.length) { closeSheet(); pushGuard(); return; }
+  const back = (S.vhist || []).pop();
+  if (back) { S.view = back.v; S.rv = back.rv; render(); window.scrollTo(0, back.y); pushGuard(); return; }
   if (S.view !== 'home') { S.view = 'home'; render(); window.scrollTo(0, 0); pushGuard(); return; }
   toast('כדי לצאת יש ללחוץ שוב "הקודם"', 2000);   // no entry pushed now, so a second press leaves
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.11';
+const APP_VERSION = '3.12';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
