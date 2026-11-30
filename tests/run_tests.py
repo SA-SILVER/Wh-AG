@@ -156,13 +156,13 @@ def main():
             const wb = X.utils.book_new();
             X.utils.book_append_sheet(wb, mk([['סעיף','קבוצה','סוג'],['סופר','שוטף','משתנה'],['מסעדות','שוטף','משתנה'],['פארם','שוטף','משתנה'],['משכורת','הכנסות','הכנסה'],['הכנסות נוספות','הכנסות','הכנסה'],['משכנתא','דיור','קבועה']]), 'סעיפים');
             X.utils.book_append_sheet(wb, mk([['חודש','סעיף','סכום'],['9.26','',0],['9.26','סופר',350],['9.26','הכנסות נוספות',1400]]), 'חודשים סגורים');
-            X.utils.book_append_sheet(wb, mk([['חודש','סעיף','סכום','הערה'],['9.26','סופר',200,'03/09 סופר שכונתי'],['9.26','סופר',150,'10/09 רמי לוי (שיראל)'],['9.26','הכנסות נוספות',1400,'21/09 מתנה ליום הולדת']]), 'פירוט חודשים סגורים');
+            X.utils.book_append_sheet(wb, mk([['חודש','סעיף','סכום','הערה'],['9.26','סופר',200,'03/09 סופר שכונתי'],['9.26','סופר',150,'10/09 רמי לוי (שיראל)'],['9.26','הכנסות נוספות',1400,'21/09 מתנה ליום הולדת'],['9.26','סופר',80,'05/09 מכולת (מפירוט האשראי)'],['9.26','משכנתא',4000,'01/10 משכנתא חודשית (מהבנק)']]), 'פירוט חודשים סגורים');
             X.utils.book_append_sheet(wb, mk([['שדה','ערך'],['פורמט',1]]), 'מידע');
             await importExcel(new File([X.write(wb, {bookType: 'xlsx', type: 'array'})], 'w.xlsx'));
             const note = (await new Promise(r => setTimeout(r, 300)), document.body.innerText);
             stack.slice().forEach(e => closeSheet(e));
             return {gone: !catById('cdup'), moved: D.ov[cid].cat === keep, kw: D.kw.some(([w, c]) => w === 'מתנה ליום הולדת' && c === keep), note: note.includes('אוחד'),
-                    det: (D.closedDet['2026-09'] || []).length === 3}; }""")
+                    det: (D.closedDet['2026-09'] || []).length === 5}; }""")
         check('a section written a little differently is merged into the Excel one (lines and keywords move)', r['gone'] and r['moved'] and r['kw'], r)
         check('the merge is shown after loading', r['note'], r)
         check('the Excel breakdown of closed months is kept', r['det'], r)
@@ -172,7 +172,15 @@ def main():
         ev("stack.slice().forEach(e => closeSheet(e)); incDetailSheet()"); pg.wait_for_timeout(300)
         t = pg.locator('.sheet').last.inner_text()
         check('income of a closed month: Excel\'s lines, no "difference" lines', 'מתנה ליום הולדת' in t and 'נרשם באפליקציה ולא נכלל' not in t, t[:300])
-        ev("stack.slice().forEach(e => closeSheet(e)); D.closed = {}; delete D.closedDet; S.month = '2026-11'; save(); cacheClear()")
+        ev("stack.slice().forEach(e => closeSheet(e)); S.f.src = ''; ACT.view({dataset: {v: 'data'}})"); pg.wait_for_timeout(300)
+        t = pg.locator('#app').inner_text()
+        check('"כל התנועות" of a closed month lists Excel\'s lines from card, bank and the app together', '5 תנועות' in t and 'מכולת' in t and 'משכנתא חודשית' in t and 'רמי לוי' in t and 'נסגר באקסל' in t, t[:400])
+        check('…by date, with the bank line of 1/10 in its own date', ev("xlTxs('2026-09').find(x => x.desc.includes('משכנתא חודשית')).date === '2026-10-01' && xlTxs('2026-09').find(x => x.desc.includes('רמי לוי')).person === 'שיראל'"))
+        ev("ACT.f({dataset: {k: 'src', v: 'card'}})"); pg.wait_for_timeout(200)
+        check('filter by source: only the card line', '1 תנועות' in pg.locator('#app').inner_text())
+        pg.locator('#app [data-act=xltx]').first.click(); pg.wait_for_timeout(300)
+        check('an Excel line opens view only, with its note', 'לצפייה בלבד' in pg.locator('.sheet').last.inner_text() and 'מפירוט האשראי' in pg.locator('.sheet').last.inner_text())
+        ev("stack.slice().forEach(e => closeSheet(e)); S.f.src = ''; ACT.view({dataset: {v: 'home'}}); D.closed = {}; delete D.closedDet; S.month = '2026-11'; save(); cacheClear()")
         check('prototype of objects is frozen (crafted files can\'t pollute it)', ev("Object.isFrozen(Object.prototype)"))
 
         print('closed month: view only')

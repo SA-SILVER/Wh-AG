@@ -829,10 +829,37 @@ function payCard(md) {
 }
 
 /* ---- data: every line of the month as a readable list ---- */
+// A closed month, as Excel has it: every amount of the month sheet with the note of its cell – card lines, bank lines and
+// what came from the app (WhatsApp, fixed, manual) together, each once. The note says where a line came from.
+const XL_SRC = {card: '💳 אשראי', bank: '🏦 בנק', app: '💬 מהאפליקציה', xl: '📗 הוקלד באקסל'};
+function xlTxs(m) {
+  return cached('xltx|' + m, () => (D.closedDet && D.closedDet[m] || []).map((x, i) => {
+    const first = String(x.n || '').split(' | ')[0].trim();
+    const dm = first.match(/^(\d{1,2})\/(\d{1,2})\s+(.*)$/);
+    let date = m + '-01', rest = first, nodate = true;
+    if (dm) {
+      let y = +m.slice(0, 4); const mo = +dm[2], dif = mo - +m.slice(5, 7);
+      if (dif > 6) y--; else if (dif < -6) y++;
+      date = `${y}-${pad(mo)}-${pad(+dm[1])}`; rest = dm[3]; nodate = false;
+    }
+    let src = 'xl', person = '';
+    const pm = rest.match(/\(([^()]*)\)\s*(?:–.*)?$/);
+    if (pm) {
+      const w = pm[1].trim();
+      src = /אשראי/.test(w) ? 'card' : /בנק/.test(w) ? 'bank' : 'app';
+      if (src === 'app' && w !== 'קבועות') person = w;
+      rest = rest.slice(0, pm.index).trim() + rest.slice(pm.index + pm[0].length).replace(/^\s*/, ' ').trimEnd();
+    } else if (first) src = 'app';
+    return {id: `x:${m}:${i}`, xl: true, date, nodate, cat: x.c, amount: x.a, desc: rest.trim() || (catById(x.c) || {}).name || '', src, person, pay: XL_SRC[src], note: String(x.n || '').includes(' | ') ? x.n : ''};
+  }));
+}
 function viewData() {
-  const f = S.f, d = dash(S.month);
-  let list = d.md.list.filter(t => !t.pending || f.src === 'pending');
-  if (f.src === 'pending') list = d.md.list.filter(t => t.pending);
+  const f = S.f, d = dash(S.month), xl = isClosed(S.month) && D.closedDet && D.closedDet[S.month];
+  if (xl && !['', 'card', 'bank', 'app', 'xl'].includes(f.src)) f.src = '';
+  if (!xl && ['card', 'bank', 'app', 'xl'].includes(f.src)) f.src = '';
+  let list = xl ? xlTxs(S.month) : d.md.list.filter(t => !t.pending || f.src === 'pending');
+  if (xl) { if (f.src) list = list.filter(t => t.src === f.src); }
+  else if (f.src === 'pending') list = d.md.list.filter(t => t.pending);
   else if (f.src) list = list.filter(t => t.src === f.src || (f.src === 'fixed' && t.src === 'income'));
   if (f.g) list = list.filter(t => catById(t.cat) && catById(t.cat).group === f.g);
   if (f.pay) list = list.filter(t => payKey(t) === f.pay);
@@ -845,17 +872,19 @@ function viewData() {
   const upIds = new Set(S.month === curMonth() && f.sort !== 'amt' ? d.upcoming.map(t => t.id) : []);
   const up = list.filter(t => upIds.has(t.id)), rest = list.filter(t => !upIds.has(t.id));
   const days = []; for (const t of rest) { if (!days.length || days[days.length - 1].date !== t.date) days.push({date: t.date, items: []}); days[days.length - 1].items.push(t); }
-  const pays = [...new Set(d.md.list.map(payKey))];
+  const pays = xl ? [] : [...new Set(d.md.list.map(payKey))];
   const chip = (k, v, label) => `<button class="${f[k] === v ? 'on' : ''}" data-act="f" data-k="${k}" data-v="${esc(v)}">${label}</button>`;
   const sel = (k, opts, all, label) => `<label class="field fsel"><span>${label}</span><select class="inp" data-fsel="${k}"><option value="">${all}</option>${opts.map(([v, l]) => `<option value="${esc(v)}" ${f[k] === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
   // group, payment method and person sit behind one "סינון" button; the button says how many are on
   const nOn = ['g', 'pay', 'who'].filter(k => f[k]).length;
   return `<h1 class="hero" style="margin-bottom:10px">כל <span class="script blue">התנועות</span><br>ב${mName(S.month)}</h1>
     <div class="toolbar"><input id="dq" placeholder="חיפוש…" value="${esc(f.q)}"></div>
-    <div class="chips" style="margin-bottom:8px">${chip('src', '', 'הכל')}${chip('src', 'chat', '💬 ווטסאפ')}${chip('src', 'fixed', '🔁 קבועות')}${chip('src', 'manual', '✍️ ידני')}${d.md.pend ? chip('src', 'pending', `בלי סעיף (${d.md.pend})`) : ''}</div>
+    ${xl ? '<p class="note" style="margin:0 4px 8px">🔒 החודש נסגר באקסל: כל התנועות כמו בגיליון החודש – מהאשראי, מהבנק ומהאפליקציה, כל אחת פעם אחת.</p>' : ''}
+    <div class="chips" style="margin-bottom:8px">${xl ? chip('src', '', 'הכל') + ['card', 'bank', 'app', 'xl'].filter(k => xlTxs(S.month).some(t => t.src === k)).map(k => chip('src', k, XL_SRC[k])).join('')
+      : `${chip('src', '', 'הכל')}${chip('src', 'chat', '💬 ווטסאפ')}${chip('src', 'fixed', '🔁 קבועות')}${chip('src', 'manual', '✍️ ידני')}${d.md.pend ? chip('src', 'pending', `בלי סעיף (${d.md.pend})`) : ''}`}</div>
     <div class="fbar"><button class="fbtn${nOn ? ' on' : ''}${S.fOpen ? ' open' : ''}" data-act="fopen">סינון${nOn ? ` (${nOn})` : ''} <span>${S.fOpen ? '▴' : '▾'}</span></button>
       <div class="chips">${chip('sort', '', 'לפי תאריך')}${chip('sort', 'amt', 'לפי סכום')}</div></div>
-    ${S.fOpen ? `<div class="card fpanel">${sel('g', D.cfg.groups.map(g => [g.id, g.name]), 'כל הקבוצות', 'קבוצה')}${sel('pay', pays.map(p => [p, p]), 'כל אמצעי התשלום', 'אמצעי תשלום')}${sel('who', people().map(p => [p, p]), 'כולם', 'מי')}
+    ${S.fOpen ? `<div class="card fpanel">${sel('g', D.cfg.groups.map(g => [g.id, g.name]), 'כל הקבוצות', 'קבוצה')}${xl ? '' : sel('pay', pays.map(p => [p, p]), 'כל אמצעי התשלום', 'אמצעי תשלום')}${sel('who', people().map(p => [p, p]), 'כולם', 'מי')}
       ${nOn ? '<button class="rvskip" data-act="fclear">ניקוי הסינון</button>' : ''}</div>` : ''}
     <div class="card fl-row" style="padding:12px 16px;margin:10px 0"><span class="note">${list.length} תנועות</span><span><b>${ils(expSum)}</b> הוצאות${incSum ? ` · <b class="green">${ils(incSum)}</b> הכנסות` : ''}</span></div>
     ${!list.length ? '<p class="note" style="text-align:center">אין תנועות</p>' : f.sort === 'amt' ? `<div class="card" style="padding:2px 14px">${list.map(t => txLine(t)).join('')}</div>`
@@ -870,8 +899,8 @@ function txLine(t, o) {
   const st = t.src === 'income' ? (t.ok ? '<span class="tag ok">נכנס</span>' : '<span class="tag y">צפוי · לעדכן</span>') : t.src === 'fixed' ? (t.ok ? '<span class="tag ok">ירד</span>' : '<span class="tag y">צפוי</span>') : t.refundExp ? (t.refundDone ? '<span class="tag ok">החזר התקבל</span>' : '<span class="tag y">צפוי החזר</span>') : '';
   const side = o.compact ? (o.date ? `${dShort(t.date).slice(0, 5)}${t.pay ? '<br>' + esc(t.pay) : ''}` : [esc(t.pay || ''), esc(t.person || '')].filter(Boolean).join(' · '))
     : `${dShort(t.date)}<br>${esc(t.pay || '')}${t.person ? `<br>${esc(t.person)}` : ''}`;
-  return `<button class="txline${o.compact ? ' cmp' : ''}" data-act="tx" data-id="${esc(t.id)}">
-    <div><div class="a ${isIncome(c) ? 'green' : ''}">${t.amount < 0 ? '−' : ''}${ils(Math.abs(t.amount))} <span class="src">${SRC_ICON[t.src]}</span> ${st}</div>
+  return `<button class="txline${o.compact ? ' cmp' : ''}" data-act="${t.xl ? 'xltx' : 'tx'}" data-id="${esc(t.id)}">
+    <div><div class="a ${isIncome(c) ? 'green' : ''}">${t.amount < 0 ? '−' : ''}${ils(Math.abs(t.amount))} <span class="src">${t.xl ? (XL_SRC[t.src] || '').split(' ')[0] : SRC_ICON[t.src]}</span> ${st}</div>
       <div class="d">${c ? descCat(t, c) : `${esc(t.desc || '')} · <b class="red">בלי סעיף</b>`}${t.note ? `<br>📝 ${esc(t.note)}` : ''}</div></div>
     <div class="r">${side}</div>
   </button>`;
@@ -2008,6 +2037,11 @@ const ACT = {
   'fx-amt': el => { const k = el.dataset.k, f = entryByKey(k); askAmount(k.startsWith('inc:') ? 'כמה נכנס בפועל' : 'סכום בחודש הזה', f.ok ? f.amount : (f.expected || f.amount), v => setFixedM(k, {amount: v, ok: true})); },
   cat: el => el.dataset.id && catSheet(el.dataset.id),
   catedit: el => catEditSheet(el.dataset.id),
+  xltx: el => { const [, m] = el.dataset.id.split(':'), t = xlTxs(m).find(x => x.id === el.dataset.id); if (!t) return; const c = catById(t.cat);
+    openSheet(() => `${head('')}<div class="txhero"><div class="amt">${t.amount < 0 ? '−' : ''}${ils(Math.abs(t.amount))}</div>
+      <div class="s">${c ? `<b>${esc(c.name)}</b>` : ''} · ${t.nodate ? 'בלי תאריך' : dShort(t.date)}</div><div class="s">${esc(XL_SRC[t.src])}${t.person ? ' | ' + esc(t.person) : ''}</div>
+      <div class="orig">${esc((D.closedDet[m].find((x, i) => `x:${m}:${i}` === t.id) || {}).n || 'בלי הערה באקסל')}</div></div>
+      <p class="note lockline">🔒 מהאקסל, בחודש שנסגר – לצפייה בלבד. שינוי עושים בגיליון החודש באקסל.</p>`); },
   tx: el => { const id = el.dataset.id; if ((id.startsWith('f:') || id.startsWith('i:')) && S.view === 'review' && !stack.length) { const k = id.startsWith('i:') ? 'inc:' + id.slice(2) : id.slice(2), f = entryByKey(k); return askAmount(k.startsWith('inc:') ? 'כמה נכנס בפועל' : 'סכום שירד בפועל', f.expected || f.amount, v => setFixedM(k, {amount: v, ok: true})); } txSheet(id); },
   't-cat': el => { const t = findTx(el.dataset.id); pickCat('לאיזה סעיף?', null, t.cat, c => setChatCat(el.dataset.id, c)); },
   't-amt': el => { const t = findTx(el.dataset.id); askAmount('הסכום הנכון', Math.abs(t.amount), v => setOv(el.dataset.id, {amount: v})); },
@@ -2141,7 +2175,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.7';
+const APP_VERSION = '3.8';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
