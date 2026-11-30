@@ -881,6 +881,19 @@ function viewData() {
   const up = list.filter(t => upIds.has(t.id)), rest = list.filter(t => !upIds.has(t.id));
   const days = []; for (const t of rest) { if (!days.length || days[days.length - 1].date !== t.date) days.push({date: t.date, items: []}); days[days.length - 1].items.push(t); }
   const pays = xl ? [] : [...new Set(d.md.list.map(payKey))];
+  // the summary table at the bottom: every date of the month once, what went out and came in that day, and the total –
+  // the same lines as the day cards above (with the filters that are on), to check against the card and bank statements
+  const byDay = {};
+  for (const t of list) { const k = t.nodate ? '' : upIds.has(t.id) ? '~' : t.date; const r = byDay[k] = byDay[k] || {n: 0, e: 0, i: 0}; r.n++; if (isIncT(t)) r.i += t.amount; else if (isExpT(t)) r.e += t.amount; }
+  const dayKeys = Object.keys(byDay).sort((a, b) => (a === '' || a === '~') - (b === '' || b === '~') || a.localeCompare(b));
+  const dayLabel = k => k === '' ? 'בלי תאריך' : k === '~' ? 'צפוי בהמשך' : dShort(k);
+  const tot = dayKeys.reduce((o, k) => ({n: o.n + byDay[k].n, e: o.e + byDay[k].e, i: o.i + byDay[k].i}), {n: 0, e: 0, i: 0});
+  const hasInc = tot.i !== 0;
+  const cell = v => v ? `${v < 0 ? '−' : ''}${fmt(Math.abs(v), 2)}` : '—';
+  const dayTable = list.length ? `<div class="label">סיכום לפי תאריך</div>
+    <div class="card daytbl-wrap"><table class="daytbl"><thead><tr><th>תאריך</th><th>תנועות</th><th>הוצאות ₪</th>${hasInc ? '<th>הכנסות ₪</th>' : ''}</tr></thead>
+      <tbody>${dayKeys.map(k => `<tr><td>${dayLabel(k)}</td><td>${byDay[k].n}</td><td>${cell(byDay[k].e)}</td>${hasInc ? `<td class="green">${cell(byDay[k].i)}</td>` : ''}</tr>`).join('')}</tbody>
+      <tfoot><tr><td>סה"כ</td><td>${tot.n}</td><td>${cell(tot.e)}</td>${hasInc ? `<td class="green">${cell(tot.i)}</td>` : ''}</tr></tfoot></table></div>` : '';
   const chip = (k, v, label) => `<button class="${f[k] === v ? 'on' : ''}" data-act="f" data-k="${k}" data-v="${esc(v)}">${label}</button>`;
   const sel = (k, opts, all, label) => `<label class="field fsel"><span>${label}</span><select class="inp" data-fsel="${k}"><option value="">${all}</option>${opts.map(([v, l]) => `<option value="${esc(v)}" ${f[k] === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
   // group, payment method and person sit behind one "סינון" button; the button says how many are on
@@ -897,7 +910,8 @@ function viewData() {
     <div class="card fl-row" style="padding:12px 16px;margin:10px 0"><span class="note">${list.length} תנועות</span><span><b>${ils(expSum)}</b> הוצאות${incSum ? ` · <b class="green">${ils(incSum)}</b> הכנסות` : ''}</span></div>
     ${!list.length ? '<p class="note" style="text-align:center">אין תנועות</p>' : f.sort === 'amt' ? `<div class="card" style="padding:2px 14px">${list.map(t => txLine(t)).join('')}</div>`
       : `${up.length ? `<div class="gname" style="display:flex;justify-content:space-between"><span>🔁 צפוי בהמשך החודש</span><span>${ils(sumA(up))}</span></div><div class="card upcard" style="padding:2px 14px;margin-bottom:6px">${up.map(t => txLine(t, {compact: true, date: true})).join('')}</div>` : ''}
-        ${days.map(dy => `<div class="gname" style="display:flex;justify-content:space-between"><span>${dShort(dy.date)}</span><span>${ils(sumA(dy.items.filter(isExpT)))}</span></div><div class="card" style="padding:2px 14px;margin-bottom:6px">${dy.items.map(t => txLine(t, {compact: true})).join('')}</div>`).join('')}`}`;
+        ${days.map(dy => `<div class="gname" style="display:flex;justify-content:space-between"><span>${dShort(dy.date)}</span><span>${ils(sumA(dy.items.filter(isExpT)))}</span></div><div class="card" style="padding:2px 14px;margin-bottom:6px">${dy.items.map(t => txLine(t, {compact: true})).join('')}</div>`).join('')}`}
+    ${dayTable}`;
 }
 // "משכנתא · משכנתא": the section is not repeated when the description already says it
 const descCat = (t, c) => { const dsc = String(t.desc || '').trim(); return c && c.name.trim() !== dsc ? `${esc(dsc)}${dsc ? ' · ' : ''}${esc(c.name)}` : esc(dsc || (c ? c.name : '')); };
@@ -2184,7 +2198,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.9';
+const APP_VERSION = '3.10';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');

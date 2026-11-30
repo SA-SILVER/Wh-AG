@@ -279,3 +279,11 @@ body:has(.ov.on) .toast.on{transform:translateX(-50%)}
 /* closed month: view only */
 .lockline{text-align:center;margin:6px 4px 2px}
 .actlist.locked button:not([data-act="cat"]){opacity:.55}
+
+/* "פירוט": summary by date at the bottom */
+.daytbl-wrap{padding:6px 10px}
+.daytbl{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+.daytbl th{font-weight:600;color:var(--muted,#888);font-size:12px;text-align:right;padding:6px 4px;border-bottom:1px solid var(--line,#eee)}
+.daytbl td{padding:6px 4px;border-bottom:1px solid var(--line,#f1f1f1)}
+.daytbl th:not(:first-child),.daytbl td:not(:first-child){text-align:left}
+.daytbl tfoot td{font-weight:700;border-top:2px solid var(--line,#ddd);border-bottom:0}

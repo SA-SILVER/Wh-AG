@@ -177,7 +177,18 @@ def main():
         check('"כל התנועות" of a closed month lists Excel\'s lines from card, bank and the app together', '5 תנועות' in t and 'מכולת' in t and 'משכנתא חודשית' in t and 'רמי לוי' in t and 'נסגר באקסל' in t, t[:400])
         check('…by date, with the bank line of 1/10 in its own date', ev("xlTxs('2026-09').find(x => x.desc.includes('משכנתא חודשית')).date === '2026-10-01' && xlTxs('2026-09').find(x => x.desc.includes('רמי לוי')).person === 'שיראל'"))
         ev("ACT.f({dataset: {k: 'src', v: 'card'}})"); pg.wait_for_timeout(200)
+        r = ev("""(() => { ACT.f({dataset: {k: 'src', v: ''}}); return {rows: [...document.querySelectorAll('.daytbl tbody tr')].map(tr => [...tr.cells].map(c => c.textContent)),
+            foot: [...document.querySelector('.daytbl tfoot tr').cells].map(c => c.textContent), app: document.querySelector('#app').innerText}; })()""")
+        import re as _re
+        _n = lambda t: 0.0 if t.strip() in ('—', '') else float(t.replace(',', '').replace('−', '-'))
+        r['sumE'] = sum(_n(x[2]) for x in r['rows']); r['footE'] = _n(r['foot'][2])
+        _m = _re.search(r'([\d,]+(?:\.\d+)?)[\s\u00a0\u200f]*₪[\s\u00a0\u200f]*הוצאות', r['app']); r['head'] = _m.group(1).replace(',', '') if _m else '0'; del r['app']
+        check('"פירוט" ends with a table by date whose total is the sum of its rows', len(r['rows']) >= 4 and abs(r['sumE'] - r['footE']) < 0.005, r)
+        check('…and the same as the total at the top of the screen', abs(r['footE'] - float(r['head'])) < 0.005, r)
+        check('…a date per row, in order', r['rows'][0][0].startswith('01.09') or r['rows'][0][0].startswith('03.09'), r['rows'])
+        ev("ACT.f({dataset: {k: 'src', v: 'card'}})"); pg.wait_for_timeout(200)
         check('filter by source: only the card line', '1 תנועות' in pg.locator('#app').inner_text())
+        check('the table follows the filter', ev("document.querySelector('.daytbl tfoot tr').cells[1].textContent") == '1')
         r = ev("""(() => { const d = dash('2026-09'), xs = xlTxs('2026-09'), sum = a => a.reduce((s, t) => s + t.amount, 0);
             return {spent: d.spent, lines: sum(xs.filter(isExpT)), inc: d.incIn, ilines: sum(xs.filter(isIncT)), groups: Object.values(d.byGroup).reduce((a, b) => a + b, 0), big: d.exp.every(t => t.xl)}; })()""")
         check('closed month: home expenses = sum of the lines in "כל התנועות" = sum of the groups', abs(r['spent'] - r['lines']) < 0.005 and abs(r['spent'] - r['groups']) < 0.005 and r['spent'] == 4430, r)
