@@ -136,6 +136,19 @@ def main():
             return {ok1, refusedNewer: D.cfg.cats.length === before}; }""")
         check('closed month amounts come from Excel', r['ok1'], r)
         check('a file from a newer Excel layout is refused, nothing changed', r['refusedNewer'], r)
+        r = ev("""async () => { const X = await loadXLSX(); const mk = rows => X.utils.aoa_to_sheet(rows);
+            const c = catByName('הכנסות נוספות'); c.name = 'הכנסות נוספות והחזרי הוצאות'; const id = c.id, n0 = D.cfg.cats.length;
+            const wb = X.utils.book_new();
+            X.utils.book_append_sheet(wb, mk([['סעיף','קבוצה','סוג'],['סופר','שוטף','משתנה'],['מסעדות','שוטף','משתנה'],['פארם','שוטף','משתנה'],['משכורת','הכנסות','הכנסה'],['הכנסות נוספות','הכנסות','הכנסה'],['משכנתא','דיור','קבועה']]), 'סעיפים');
+            X.utils.book_append_sheet(wb, mk([['שדה','ערך'],['פורמט',1]]), 'מידע');
+            await importExcel(new File([X.write(wb, {bookType: 'xlsx', type: 'array'})], 'z.xlsx'));
+            await new Promise(r => setTimeout(r, 300)); const note = document.body.innerText;
+            stack.slice().forEach(e => closeSheet(e));
+            const c2 = catById(id);
+            return {same: c2 && c2.name === 'הכנסות נוספות' && !c2.archived, noNew: D.cfg.cats.length === n0, note: note.includes('עודכן לשם שבאקסל')}; }""")
+        check('a section renamed a little is renamed to the Excel name, not hidden (its lines stay)', r['same'] and r['noNew'], r)
+        check('the rename is shown after loading the Excel file', r['note'], r)
+        check('names that only look alike are not joined', ev("catLike('אחר') === null && catLike('סופר ') === catByName('סופר')"))
         check('prototype of objects is frozen (crafted files can\'t pollute it)', ev("Object.isFrozen(Object.prototype)"))
 
         print('review')

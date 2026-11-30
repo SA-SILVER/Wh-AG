@@ -187,6 +187,16 @@ try { navigator.storage && navigator.storage.persist && navigator.storage.persis
 const cats = () => D.cfg.cats;
 const catById = id => cats().find(c => c.id === id);
 const catByName = n => cats().find(c => c.name === n);
+// a section whose name differs a little (spaces, quotes, dashes) or that is the same name with more words after it
+// ("הכנסות נוספות" / "הכנסות נוספות והחזרי הוצאות") – only when exactly one section fits
+const catKey = n => String(n || '').replace(/["'`\u05F3\u05F4]/g, '').replace(/[\u2013\u2014]/g, '-').replace(/\s*([-/])\s*/g, '$1').replace(/\s+/g, ' ').trim();
+function catLike(n, skip) {
+  const k = catKey(n); if (!k) return null;
+  const pool = cats().filter(c => !(skip && skip.has(c.id)));
+  const same = pool.filter(c => catKey(c.name) === k); if (same.length === 1) return same[0];
+  const near = pool.filter(c => { const o = catKey(c.name); return o.startsWith(k + ' ') || k.startsWith(o + ' '); });
+  return near.length === 1 ? near[0] : null;
+}
 const groupById = id => D.cfg.groups.find(g => g.id === id);
 const isIncome = c => c && c.kind === 'income';
 const incomeGroup = () => D.cfg.groups.find(g => g.name === 'הכנסות');
@@ -1615,13 +1625,15 @@ async function importExcel(file) {
   if (num(info['פורמט']) > FILE_FORMAT) { toast('הקובץ נוצר בגרסה חדשה יותר של האקסל – כדאי לעדכן קודם את האפליקציה (תפריט ← בדיקת עדכון)', 7000); return; }
   const wasHidden = new Set(cats().filter(c => c.archived).map(c => c.id));
   const gBy = {}; D.cfg.groups.forEach(g => { gBy[g.name] = g; });
-  const groups = [], seenG = new Set(), newCats = [], seenC = new Set();
+  const groups = [], seenG = new Set(), newCats = [], seenC = new Set(), renamed = [];
   let added = 0;
   for (const [name0, gname0, type] of sc) {
     const name = String(name0).trim(), gname = String(gname0).trim(); if (!name || !gname) continue;
     let g = gBy[gname]; if (!g) { g = {id: 'g' + uid(), name: gname}; gBy[gname] = g; }
     if (!seenG.has(g.id)) { seenG.add(g.id); groups.push(g); }
-    let c = catByName(name); if (!c) { c = {id: 'c' + uid(), name, budget: 0, focus: false, kind: 'variable'}; added++; }
+    let c = catByName(name);
+    if (!c) { c = catLike(name, seenC); if (c && !sc.some(([n2]) => String(n2).trim() === c.name)) { renamed.push([c.name, name]); c.name = name; } else c = null; }
+    if (!c) { c = {id: 'c' + uid(), name, budget: 0, focus: false, kind: 'variable'}; added++; }
     c.group = g.id; c.archived = false;
     if (String(type).trim() === 'הכנסה') c.kind = 'income'; else if (c.kind === 'income') c.kind = 'variable';
     newCats.push(c); seenC.add(c.id);
@@ -1645,6 +1657,7 @@ async function importExcel(file) {
   openSheet(() => `${head('נטען מהאקסל')}
     <div class="stat"><div><b>${newCats.length}</b><span>סעיפים${added ? ` (${added} חדשים)` : ''}</span></div><div><b>${kx.length}</b><span>מילות מפתח</span></div><div><b>${cms.length}</b><span>חודשים סגורים</span></div></div>
     ${cms.length ? `<p class="note">החודשים ${cms.map(sheetName).join(', ')} מוצגים עכשיו לפי האקסל – מדויק ✓, ולא יופיעו יותר במסך "לבדיקה".</p>` : ''}
+    ${renamed.length ? `<p class="note">שם הסעיף עודכן לשם שבאקסל (התנועות שלו נשארו בו): ${renamed.map(([o, n]) => `${esc(o)} ← ${esc(n)}`).join(', ')}</p>` : ''}
     ${hidden.filter(c => !wasHidden.has(c.id)).length ? `<p class="note">סעיפים שלא קיימים באקסל הוסתרו: ${hidden.filter(c => !wasHidden.has(c.id)).map(c => esc(c.name)).join(', ')}</p>` : ''}
     ${fx && (fx.ch.length || fx.ask.length) ? `<div class="label">חיובים קבועים מהאשראי והעו"ש</div><div class="card">${fx.ch.map(x => `<div class="note" style="margin:4px 0">${fxChangeLine(x)}</div>`).join('')}${fx.ask.length ? `<div class="note" style="margin:6px 0">${fx.ask.length === 1 ? 'חיוב אחד דומה' : fx.ask.length + ' חיובים דומים'} לתנועה קבועה שהגדרת – השאלה מחכה במסך "לבדיקה".</div>` : ''}</div>` : fx ? '<p class="note">חיובים קבועים: אין שינוי מהפעם הקודמת.</p>' : ''}
     <button class="primary" data-act="close">מעולה</button>`);
@@ -2055,7 +2068,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.5';
+const APP_VERSION = '3.6';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
