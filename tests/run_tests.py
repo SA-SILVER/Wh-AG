@@ -155,7 +155,7 @@ def main():
             const cid = D.chat[0].id; D.ov[cid] = {...(D.ov[cid] || {}), cat: 'cdup'}; D.kw.push(['מתנה ליום הולדת', 'cdup']); save(); cacheClear();
             const wb = X.utils.book_new();
             X.utils.book_append_sheet(wb, mk([['סעיף','קבוצה','סוג'],['סופר','שוטף','משתנה'],['מסעדות','שוטף','משתנה'],['פארם','שוטף','משתנה'],['משכורת','הכנסות','הכנסה'],['הכנסות נוספות','הכנסות','הכנסה'],['משכנתא','דיור','קבועה']]), 'סעיפים');
-            X.utils.book_append_sheet(wb, mk([['חודש','סעיף','סכום'],['9.26','',0],['9.26','סופר',350],['9.26','הכנסות נוספות',1400]]), 'חודשים סגורים');
+            X.utils.book_append_sheet(wb, mk([['חודש','סעיף','סכום'],['9.26','',0],['9.26','סופר',430],['9.26','משכנתא',4000],['9.26','הכנסות נוספות',1400]]), 'חודשים סגורים');
             X.utils.book_append_sheet(wb, mk([['חודש','סעיף','סכום','הערה'],['9.26','סופר',200,'03/09 סופר שכונתי'],['9.26','סופר',150,'10/09 רמי לוי (שיראל)'],['9.26','הכנסות נוספות',1400,'21/09 מתנה ליום הולדת'],['9.26','סופר',80,'05/09 מכולת (מפירוט האשראי)'],['9.26','משכנתא',4000,'01/10 משכנתא חודשית (מהבנק)']]), 'פירוט חודשים סגורים');
             X.utils.book_append_sheet(wb, mk([['שדה','ערך'],['פורמט',1]]), 'מידע');
             await importExcel(new File([X.write(wb, {bookType: 'xlsx', type: 'array'})], 'w.xlsx'));
@@ -178,6 +178,14 @@ def main():
         check('…by date, with the bank line of 1/10 in its own date', ev("xlTxs('2026-09').find(x => x.desc.includes('משכנתא חודשית')).date === '2026-10-01' && xlTxs('2026-09').find(x => x.desc.includes('רמי לוי')).person === 'שיראל'"))
         ev("ACT.f({dataset: {k: 'src', v: 'card'}})"); pg.wait_for_timeout(200)
         check('filter by source: only the card line', '1 תנועות' in pg.locator('#app').inner_text())
+        r = ev("""(() => { const d = dash('2026-09'), xs = xlTxs('2026-09'), sum = a => a.reduce((s, t) => s + t.amount, 0);
+            return {spent: d.spent, lines: sum(xs.filter(isExpT)), inc: d.incIn, ilines: sum(xs.filter(isIncT)), groups: Object.values(d.byGroup).reduce((a, b) => a + b, 0), big: d.exp.every(t => t.xl)}; })()""")
+        check('closed month: home expenses = sum of the lines in "כל התנועות" = sum of the groups', abs(r['spent'] - r['lines']) < 0.005 and abs(r['spent'] - r['groups']) < 0.005 and r['spent'] == 4430, r)
+        check('closed month: home income = sum of the income lines', abs(r['inc'] - r['ilines']) < 0.005, r)
+        check('closed month: the biggest expenses on the home screen are Excel lines', r['big'], r)
+        ev("ACT.view({dataset: {v: 'home'}})"); pg.wait_for_timeout(200)
+        check('closed month: home splits the expenses by source (card / bank / app)', 'לפי מקור' in pg.locator('#app').inner_text())
+        ev("S.f.src = 'card'; ACT.view({dataset: {v: 'data'}})"); pg.wait_for_timeout(200)
         pg.locator('#app [data-act=xltx]').first.click(); pg.wait_for_timeout(300)
         check('an Excel line opens view only, with its note', 'לצפייה בלבד' in pg.locator('.sheet').last.inner_text() and 'מפירוט האשראי' in pg.locator('.sheet').last.inner_text())
         ev("stack.slice().forEach(e => closeSheet(e)); S.f.src = ''; ACT.view({dataset: {v: 'home'}}); D.closed = {}; delete D.closedDet; S.month = '2026-11'; save(); cacheClear()")

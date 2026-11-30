@@ -728,7 +728,9 @@ function dash_(m) {
   if (md.closed) {
     const byGroup = {}; let e = 0, i = 0;
     for (const id in md.byCat) { const c = catById(id), v = md.byCat[id]; if (!c) continue; if (isIncome(c)) i += v; else { e += v; byGroup[c.group] = (byGroup[c.group] || 0) + v; } }
-    return {md, exp: md.list.filter(isExpT), inc: md.list.filter(isIncT), upcoming: [], spent: e, upc: 0, total: e, incExp: i, incIn: i, bal: i - e, byGroup, closed: true};
+    // the lines of a closed month are Excel's when the Excel file sent them (the same lines that make up the totals)
+    const xs = D.closedDet && D.closedDet[m] ? xlTxs(m) : md.list;
+    return {md, exp: xs.filter(isExpT), inc: xs.filter(isIncT), upcoming: [], spent: e, upc: 0, total: e, incExp: i, incIn: i, bal: i - e, byGroup, closed: true};
   }
   const exp = md.list.filter(isExpT), inc = md.list.filter(isIncT);
   const upcoming = exp.filter(t => t.src === 'fixed' && !t.ok && (future || (cur && t.date > td)));
@@ -794,7 +796,7 @@ function viewHome() {
         <div class="bar"><i style="width:${v / mx * 100}%;background:${gs.bar}"></i></div>
         <div class="foot"><span>${d.total ? Math.round(v / d.total * 100) : 0}% מההוצאות</span><span style="color:var(--muted)">${pv ? `${df >= 0 ? '▲' : '▼'} ${fmt(Math.abs(df), 0)} ${vsTxt}` : ''}</span></div></div></button>`; }).join('') : '<p class="note" style="text-align:center">אין עדיין הוצאות בחודש הזה</p>'}</div>
     ${big.length ? `<div class="label">ההוצאות הגדולות החודש</div><div class="card" style="padding:4px 14px">${big.map(t => txLine(t, {compact: true, date: true})).join('')}</div>` : ''}
-    ${payCard(d.md)}
+    ${payCard(d.md, S.month)}
     ${tr.length > 1 ? `<div class="label">${tr.length === 6 ? 'חצי שנה אחרונה' : 'מתחילת התקציב'}</div>
     <div class="card"><div style="display:flex;align-items:flex-end;gap:8px;height:150px">${tr.map(x => `<button data-act="goto" data-m="${x.m}" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%">
         <div style="display:flex;gap:3px;align-items:flex-end;height:110px"><div style="width:12px;border-radius:5px;background:${x.m === S.month ? CH.inc : CH.incSoft};height:${Math.max(2, x.i / tmx * 110)}px"></div><div style="width:12px;border-radius:5px;background:${x.m === S.month ? CH.exp : CH.expSoft};height:${Math.max(2, x.e / tmx * 110)}px"></div></div>
@@ -819,7 +821,13 @@ function staleSheet() {
 const CH = {inc: '#3E9E78', incSoft: '#B9E1CF', exp: '#E07A5F', expSoft: '#F6C4B5'};
 // fixed charges without a payment method are shown as their own line, not as "לא צוין\"
 const payKey = t => t.pay || (t.src === 'fixed' ? 'קבועות (בלי אמצעי תשלום)' : t.src === 'income' ? 'הכנסה צפויה' : 'לא צוין');
-function payCard(md) {
+function payCard(md, m) {
+  if (md.closed && D.closedDet && D.closedDet[m]) {
+    // a closed month: where the money went by source, from the same Excel lines as the totals
+    const by = {}; for (const t of xlTxs(m)) { if (!isExpT(t)) continue; by[t.src] = by[t.src] || {s: 0, n: 0}; by[t.src].s += t.amount; by[t.src].n++; }
+    const rows = Object.entries(by).sort((a, b) => b[1].s - a[1].s); if (!rows.length) return '';
+    return `<div class="label">הוצאות לפי מקור · מהאקסל</div><div class="card" style="padding:4px 14px">${rows.map(([k, v]) => `<button class="txline" data-act="xlsrc" data-v="${k}" style="align-items:center"><div><b>${esc(XL_SRC[k])}</b><div class="d">${v.n} תנועות</div></div><div class="a">${ils(v.s)}</div></button>`).join('')}</div>`;
+  }
   const by = {}; let fxNoPay = 0, fxN = 0;
   for (const t of md.list) { if (!isExpT(t)) continue; if (!t.pay && t.src === 'fixed') { fxNoPay += t.amount; fxN++; continue; } const p = payKey(t); by[p] = by[p] || {s: 0, n: 0}; by[p].s += t.amount; by[p].n++; }
   const rows = Object.entries(by).sort((a, b) => b[1].s - a[1].s);
@@ -1269,7 +1277,7 @@ function groupSheet(gid) {
     const g = groupById(gid), md = monthData(S.month);
     const gc = cats().filter(c => c.group === gid && md.byCat[c.id]).sort((a, b) => md.byCat[b.id] - md.byCat[a.id]);
     const tot = gc.reduce((s, c) => s + md.byCat[c.id], 0), mx = Math.max(1, ...gc.map(c => Math.abs(md.byCat[c.id])));
-    const cnt = id => md.list.filter(t => t.cat === id && !t.pending).length;
+    const cnt = id => (md.closed && D.closedDet && D.closedDet[S.month] ? xlTxs(S.month) : md.list).filter(t => t.cat === id && !t.pending).length;
     const all = dash(S.month).total, pc = (v, t) => t ? Math.round(v / t * 100) : 0;
     // first the share of all the month's expenses (same number base as the home screen), then the share of this group
     const pcts = c => isIncome(c) ? `${pc(md.byCat[c.id], tot)}% מ${esc(g.name)}` : `${pc(md.byCat[c.id], all)}% מכל ההוצאות · ${pc(md.byCat[c.id], tot)}% מ${esc(g.name)}`;
@@ -2037,6 +2045,7 @@ const ACT = {
   'fx-amt': el => { const k = el.dataset.k, f = entryByKey(k); askAmount(k.startsWith('inc:') ? 'כמה נכנס בפועל' : 'סכום בחודש הזה', f.ok ? f.amount : (f.expected || f.amount), v => setFixedM(k, {amount: v, ok: true})); },
   cat: el => el.dataset.id && catSheet(el.dataset.id),
   catedit: el => catEditSheet(el.dataset.id),
+  xlsrc: el => { S.f.src = el.dataset.v; ACT.view({dataset: {v: 'data'}}); },
   xltx: el => { const [, m] = el.dataset.id.split(':'), t = xlTxs(m).find(x => x.id === el.dataset.id); if (!t) return; const c = catById(t.cat);
     openSheet(() => `${head('')}<div class="txhero"><div class="amt">${t.amount < 0 ? '−' : ''}${ils(Math.abs(t.amount))}</div>
       <div class="s">${c ? `<b>${esc(c.name)}</b>` : ''} · ${t.nodate ? 'בלי תאריך' : dShort(t.date)}</div><div class="s">${esc(XL_SRC[t.src])}${t.person ? ' | ' + esc(t.person) : ''}</div>
@@ -2175,7 +2184,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.8';
+const APP_VERSION = '3.9';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
