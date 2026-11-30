@@ -149,7 +149,54 @@ def main():
         check('a section renamed a little is renamed to the Excel name, not hidden (its lines stay)', r['same'] and r['noNew'], r)
         check('the rename is shown after loading the Excel file', r['note'], r)
         check('names that only look alike are not joined', ev("catLike('אחר') === null && catLike('סופר ') === catByName('סופר')"))
+        r = ev("""async () => { const X = await loadXLSX(); const mk = rows => X.utils.aoa_to_sheet(rows);
+            const keep = catByName('הכנסות נוספות').id;
+            D.cfg.cats.push({id: 'cdup', name: 'הכנסות נוספות והחזרי הוצאות', group: catByName('הכנסות נוספות').group, kind: 'income', budget: 0});
+            const cid = D.chat[0].id; D.ov[cid] = {...(D.ov[cid] || {}), cat: 'cdup'}; D.kw.push(['מתנה מסבתא', 'cdup']); save(); cacheClear();
+            const wb = X.utils.book_new();
+            X.utils.book_append_sheet(wb, mk([['סעיף','קבוצה','סוג'],['סופר','שוטף','משתנה'],['מסעדות','שוטף','משתנה'],['פארם','שוטף','משתנה'],['משכורת','הכנסות','הכנסה'],['הכנסות נוספות','הכנסות','הכנסה'],['משכנתא','דיור','קבועה']]), 'סעיפים');
+            X.utils.book_append_sheet(wb, mk([['חודש','סעיף','סכום'],['9.26','',0],['9.26','סופר',350],['9.26','הכנסות נוספות',1400]]), 'חודשים סגורים');
+            X.utils.book_append_sheet(wb, mk([['חודש','סעיף','סכום','הערה'],['9.26','סופר',200,'03/09 שופרסל (שי)'],['9.26','סופר',150,'10/09 רמי לוי (שיראל)'],['9.26','הכנסות נוספות',1400,'21/09 מתנה מסבתא']]), 'פירוט חודשים סגורים');
+            X.utils.book_append_sheet(wb, mk([['שדה','ערך'],['פורמט',1]]), 'מידע');
+            await importExcel(new File([X.write(wb, {bookType: 'xlsx', type: 'array'})], 'w.xlsx'));
+            const note = (await new Promise(r => setTimeout(r, 300)), document.body.innerText);
+            stack.slice().forEach(e => closeSheet(e));
+            return {gone: !catById('cdup'), moved: D.ov[cid].cat === keep, kw: D.kw.some(([w, c]) => w === 'מתנה מסבתא' && c === keep), note: note.includes('אוחד'),
+                    det: (D.closedDet['2026-09'] || []).length === 3}; }""")
+        check('a section written a little differently is merged into the Excel one (lines and keywords move)', r['gone'] and r['moved'] and r['kw'], r)
+        check('the merge is shown after loading', r['note'], r)
+        check('the Excel breakdown of closed months is kept', r['det'], r)
+        ev("S.month = '2026-09'; catSheet(catByName('סופר').id)"); pg.wait_for_timeout(300)
+        t = pg.locator('.sheet').last.inner_text()
+        check('a section of a closed month shows Excel\'s lines with their notes', 'שופרסל (שי)' in t and 'רמי לוי' in t and 'בדיוק מה שרשום' in t, t[:300])
+        ev("stack.slice().forEach(e => closeSheet(e)); incDetailSheet()"); pg.wait_for_timeout(300)
+        t = pg.locator('.sheet').last.inner_text()
+        check('income of a closed month: Excel\'s lines, no "difference" lines', 'מתנה מסבתא' in t and 'נרשם באפליקציה ולא נכלל' not in t, t[:300])
+        ev("stack.slice().forEach(e => closeSheet(e)); D.closed = {}; delete D.closedDet; S.month = '2026-11'; save(); cacheClear()")
         check('prototype of objects is frozen (crafted files can\'t pollute it)', ev("Object.isFrozen(Object.prototype)"))
+
+        print('closed month: view only')
+        ev("D.closed = {'2026-09': {}}; D.manual.push({id: 'mlock1', date: '2026-09-15', amount: 50, cat: 'c1', desc: 'בדיקה', pay: '', person: 'שי', note: ''}); S.unlocked = {}; save(); cacheClear(); stack.slice().forEach(e => closeSheet(e)); txSheet('mlock1')")
+        pg.wait_for_timeout(300)
+        check('a line of a closed month says it is view only', 'לצפייה בלבד' in pg.locator('.sheet').last.inner_text())
+        pg.locator('.sheet [data-act=m-del]').last.click(); pg.wait_for_timeout(300)
+        check('changing it first asks (closed month warning)', pg.locator('#cw-go').count() == 1)
+        pg.locator('.sheet [data-act=close]').last.click(); pg.wait_for_timeout(300)
+        check('cancel changes nothing', ev("D.manual.some(x => x.id === 'mlock1')") and pg.locator('#cw-go').count() == 0)
+        pg.locator('.sheet [data-act=m-del]').last.click(); pg.wait_for_timeout(300)
+        pg.locator('#cw-go').click(); pg.wait_for_timeout(300)
+        pg.locator('.sheet [data-act=m-del]').last.click(); pg.wait_for_timeout(200)
+        check('after "לשנות בכל זאת" the action goes on (delete asks "בטוח?" then deletes)', ev("D.manual.some(x => x.id === 'mlock1')") and pg.locator('#cw-go').count() == 0)
+        pg.locator('.sheet [data-act=m-del]').last.click(); pg.wait_for_timeout(200)
+        check('deleted', not ev("D.manual.some(x => x.id === 'mlock1')"))
+        check('the month stays open until the app is closed', ev("lockedMonths(['2026-09']).length === 0"))
+        ev("S.unlocked = {}; stack.slice().forEach(e => closeSheet(e)); manualSheet(null, 'c1')"); pg.wait_for_timeout(300)
+        pg.fill('#m-amt', '30'); pg.fill('#m-date', '2026-09-20'); pg.locator('#m-save').click(); pg.wait_for_timeout(300)
+        check('a new manual line in a closed month asks first', pg.locator('#cw-go').count() == 1 and not ev("D.manual.some(x => x.date === '2026-09-20')"))
+        pg.locator('#cw-go').click(); pg.wait_for_timeout(300)
+        check('and is saved after confirming', ev("D.manual.some(x => x.date === '2026-09-20')"))
+        check('an open month does not ask', ev("lockedMonths(['2026-11']).length === 0"))
+        ev("D.manual = D.manual.filter(x => x.date !== '2026-09-20'); D.closed = {}; S.unlocked = {}; save(); cacheClear(); stack.slice().forEach(e => closeSheet(e))")
 
         print('review')
         ev("S.month = '2026-11'; S.rv = 'todo'; ACT.view({dataset: {v: 'review'}})")

@@ -197,6 +197,19 @@ function catLike(n, skip) {
   const near = pool.filter(c => { const o = catKey(c.name); return o.startsWith(k + ' ') || k.startsWith(o + ' '); });
   return near.length === 1 ? near[0] : null;
 }
+// moves everything that points to section "from" to section "to", and removes "from"
+function mergeCat(from, to) {
+  const tc = catById(to), fc = catById(from);
+  for (const it of D.chat) if (it.cat === from) it.cat = to;
+  for (const id in D.ov) if (D.ov[id].cat === from) D.ov[id].cat = to;
+  for (const x of D.manual) if (x.cat === from) x.cat = to;
+  for (const x of D.fixed) if (x.cat === from) x.cat = to;
+  D.kw = D.kw.map(([w, c]) => [w, c === from ? to : c]);
+  for (const k of Object.keys(D.fixedM)) if (k.startsWith('inc:' + from + '|')) { const nk = 'inc:' + to + k.slice(4 + from.length); if (!D.fixedM[nk]) D.fixedM[nk] = D.fixedM[k]; delete D.fixedM[k]; }
+  if (tc && fc && !num(tc.budget) && num(fc.budget)) tc.budget = fc.budget;
+  D.cfg.cats = D.cfg.cats.filter(c => c.id !== from);
+  cacheClear();
+}
 const groupById = id => D.cfg.groups.find(g => g.id === id);
 const isIncome = c => c && c.kind === 'income';
 const incomeGroup = () => D.cfg.groups.find(g => g.name === 'הכנסות');
@@ -1206,7 +1219,7 @@ function askText(title, val, onOk) {
 function catSheet(id) {
   openSheet(() => {
     const c = catById(id); if (!c) return head('הסעיף לא נמצא');
-    const md = monthData(S.month), list = md.list.filter(t => t.cat === id && !t.pending), tot = md.closed ? (md.byCat[id] || 0) : sumA(list);
+    const md = monthData(S.month), list = md.list.filter(t => t.cat === id && !t.pending), tot = md.closed ? (md.byCat[id] || 0) : sumA(list), xl = xlLines(S.month, id);
     const ms = []; for (let i = 5; i >= 0; i--) ms.push(addM(S.month, -i));
     const vals = ms.map(m => monthData(m).byCat[id] || 0), mx = Math.max(1, ...vals.map(Math.abs));
     const prev3 = [1, 2, 3].map(k => monthData(addM(S.month, -k)).byCat[id] || 0), avg = prev3.reduce((a, b) => a + b, 0) / 3;
@@ -1214,8 +1227,9 @@ function catSheet(id) {
       <div class="card"><div class="chip">${esc(groupById(c.group)?.name || '')} · ${mLabel(S.month)}</div>
         <div class="fl-row" style="margin-top:10px"><div><div class="chip">${isIncome(c) ? 'נכנס' : 'יצא'}</div><div class="num ${isIncome(c) ? 'green' : ''}">${ils(tot)}</div></div>
         <div style="text-align:left"><div class="chip">ממוצע 3 חודשים קודמים</div><div class="num" style="font-size:17px">${avg ? ils(avg, 0) : '—'}</div></div></div></div>
-      ${md.closed ? '<p class="note" style="margin:8px 4px">החודש נסגר באקסל: הסכום למעלה מדויק. הרשימה למטה היא מה שנרשם בקבוצה.</p>' : ''}
-      <div class="card" style="margin-top:10px">${list.length ? list.map(txLine).join('') : `<p class="note" style="text-align:center">אין תנועות ב${mName(S.month)}</p>`}</div>
+      ${xl ? '<p class="note" style="margin:8px 4px">החודש נסגר באקסל: הפירוט למטה הוא בדיוק מה שרשום בגיליון החודש באקסל.</p>' : md.closed ? '<p class="note" style="margin:8px 4px">החודש נסגר באקסל: הסכום למעלה מדויק. הרשימה למטה היא מה שנרשם בקבוצה.</p>' : ''}
+      <div class="card" style="margin-top:10px">${xl ? (xl.length ? xl.map(xlLine).join('') : '<p class="note" style="text-align:center">אין סכומים בסעיף הזה באקסל</p>') : list.length ? list.map(txLine).join('') : `<p class="note" style="text-align:center">אין תנועות ב${mName(S.month)}</p>`}</div>
+      ${xl && list.length ? `<details class="card" style="margin-top:8px"><summary>מה נרשם בקבוצה (${list.length})</summary>${list.map(txLine).join('')}</details>` : ''}
       <div class="row2" style="margin-top:6px"><button class="ghost" data-act="manual" data-id="${esc(id)}">+ הוספה ידנית</button><button class="ghost" data-act="catedit" data-id="${esc(id)}">שם והגדרות</button></div>
       <div class="label">ששת החודשים האחרונים</div><div class="card" style="display:flex;align-items:flex-end;gap:8px;height:150px;padding-bottom:10px">
       ${ms.map((m, i) => `<div style="flex:1;text-align:center;font-size:12px"><div style="font-weight:600;margin-bottom:3px">${vals[i] ? fmt(vals[i], 0) : ''}</div><div style="height:${Math.max(3, Math.abs(vals[i]) / mx * 80)}px;background:${m === S.month ? 'var(--blue)' : 'var(--blue-soft)'};border-radius:7px"></div><div style="margin-top:4px;color:var(--muted)">${sheetName(m)}</div></div>`).join('')}</div>`;
@@ -1258,6 +1272,9 @@ function catEditSheet(id) {
 }
 
 // the income of the month by section: what came in and what is still expected; a month closed in Excel shows Excel's amounts
+// the lines Excel has for a section in a closed month (null when the Excel file did not send them)
+const xlLines = (m, cid) => isClosed(m) && D.closedDet && D.closedDet[m] ? D.closedDet[m].filter(x => x.c === cid) : null;
+const xlLine = x => `<div class="txline xl"><div><div class="a ${x.a < 0 ? 'green' : ''}">${x.a < 0 ? '−' : ''}${ils(Math.abs(x.a))}</div><div class="d">${esc(x.n || 'בלי הערה באקסל')}</div></div><div class="r"><span class="tag">אקסל</span></div></div>`;
 function incDetailSheet() {
   openSheet(() => {
     const m = S.month, d = dash(m), md = d.md, closed = md.closed;
@@ -1265,7 +1282,11 @@ function incDetailSheet() {
     // a closed month: the amount of every section is Excel's; under it – the lines recorded in the app that make it up,
     // and what is only in Excel (or only in the app) as a difference line
     const lines = c => md.list.filter(t => !t.pending && t.cat === c.id && (t.src !== 'income' || t.ok));
-    const blocks = closed
+    const xl = closed && D.closedDet && D.closedDet[m];
+    const blocks = xl
+      ? ic.filter(c => md.byCat[c.id]).map(c => ({c, tot: md.byCat[c.id] || 0, items: xlLines(m, c.id)})).sort((a, b) => b.tot - a.tot)
+          .map(b => `<div class="card fxg"><div class="fxg-h"><b>${esc(b.c.name)}</b><span>${ils(b.tot, 0)}</span></div>${b.items.map(xlLine).join('')}</div>`)
+      : closed
       ? ic.filter(c => md.byCat[c.id] || lines(c).length).map(c => ({c, tot: md.byCat[c.id] || 0, items: lines(c)})).sort((a, b) => b.tot - a.tot)
           .map(b => { const df = b.tot - sumA(b.items);
             return `<div class="card fxg"><div class="fxg-h"><b>${esc(b.c.name)}</b><span>${ils(b.tot, 0)}</span></div>
@@ -1276,7 +1297,7 @@ function incDetailSheet() {
     const left = d.incExp - d.incIn;
     return `${head(`הכנסות – ${mName(m)}${closed ? ' · לפי האקסל' : ''}`)}
       <div class="card" style="padding:10px 14px;margin-bottom:10px;display:flex;justify-content:space-between;font-size:13.5px"><span>${closed ? 'נכנס בפועל' : 'נכנס עד היום'} <b>${ils(d.incIn, 0)}</b></span>${!closed && left > 0 ? `<span>עוד צפוי <b>${ils(left, 0)}</b></span><span style="color:var(--muted)">סה"כ ${ils(d.incExp, 0)}</span>` : ''}</div>
-      ${closed && blocks.length ? '<p class="note" style="margin:0 4px 8px">החודש נסגר באקסל: הסכום של כל סעיף מדויק לפי האקסל, ומתחתיו מה שנרשם באפליקציה.</p>' : ''}
+      ${closed && blocks.length ? `<p class="note" style="margin:0 4px 8px">${xl ? 'החודש נסגר באקסל: הסכומים והפירוט – בדיוק כמו בגיליון החודש באקסל.' : 'החודש נסגר באקסל: הסכום של כל סעיף מדויק לפי האקסל, ומתחתיו מה שנרשם באפליקציה.'}</p>` : ''}
       ${blocks.length ? blocks.join('') : '<p class="note" style="text-align:center">אין הכנסות בחודש הזה</p>'}
       ${closed || !d.inc.some(t => t.src === 'income' && !t.ok) ? '' : '<p class="note" style="margin:8px 4px">הכנסה צפויה שעוד לא אושרה מסומנת "צפוי". לחיצה עליה – לאשר כמה נכנס בפועל.</p>'}
       <button class="ghost" data-act="income" style="margin-top:6px">הכנסות צפויות בכל חודש ⚙</button>`;
@@ -1299,6 +1320,32 @@ function balSheet() {
       </div>
       ${past ? '' : `<p class="note" style="margin:10px 4px;line-height:1.6">לא נכללות: הוצאות משתנות שעוד לא נכתבו בקבוצה (קניות, דלק וכד' בהמשך החודש)${d.md.pend ? `, ושורות בלי סעיף (${d.md.pend})` : ''}.${rfOpen ? ` החזרים שעוד מחכים (${ils(rfOpen, 0)}) לא נכללים – הם ייכנסו כשיגיעו.` : ''}</p>`}`;
   }, {live: true, month: true});
+}
+
+/* ---- closed months: view only ---- */
+// A month closed in Excel is shown exactly as in Excel, and the app does not change it by accident: every action that
+// would change one of its lines first asks. "לשנות בכל זאת" opens that month for changes until the app is closed.
+const lockedMonths = ms => [...new Set(ms.filter(m => m && isClosed(m) && !(S.unlocked || {})[m]))].sort();
+const LOCK_ACTS = new Set(['t-cat', 't-amt', 't-pay', 't-note', 't-reset', 't-skip', 'rf-done', 'rf-link', 'rf-inc', 'rf-skip', 'rf-none', 'rf-pick',
+  'rv-cat', 'rv-more', 'rv-skip', 'mn-ok', 'mn-set', 'mn-fix', 'dup-skip', 'dup-ok', 'm-edit', 'm-del', 'fx-ok', 'fx-amt', 'rvg-cat', 'rvg-more', 'rvg-skip']);
+function actMonths(act, el) {
+  const d = el.dataset, mOf = id => { const t = id && findTx(id); return t ? (t.month || String(t.date || '').slice(0, 7)) : ''; };
+  if (act === 'tx') return (d.id || '').match(/^[fi]:/) && S.view === 'review' && !stack.length ? [mOf(d.id)] : [];
+  if (!LOCK_ACTS.has(act)) return [];
+  if (d.k) return [d.k.split('|')[1]];
+  if (act === 'dup-ok') return [mOf(d.a), mOf(d.b)];
+  if (d.g != null) { const g = pendGroups().find(x => x.key === d.g); return g ? g.items.map(t => t.month || String(t.date || '').slice(0, 7)) : []; }
+  return [mOf(d.id)];
+}
+function closedWarn(ms, go) {
+  const names = ms.map(sheetName).join(', '), one = ms.length === 1;
+  openSheet(() => `${head(one ? `החודש ${names} סגור` : `החודשים ${names} סגורים`)}
+    <p class="note" style="line-height:1.7">${one ? 'החודש נסגר' : 'החודשים נסגרו'} באקסל, ולכן כאן ${one ? 'הוא מוצג' : 'הם מוצגים'} לצפייה בלבד – בדיוק כמו באקסל.</p>
+    <p class="note" style="line-height:1.7">שינוי כאן יעבור לאקסל בייבוא הבא ויגע בחודש שכבר סגרת. אחרי זה כדאי לבדוק אותו באקסל, לסגור אותו שוב ולייצא לאפליקציה.</p>
+    <button class="primary" id="cw-go">לשנות בכל זאת</button><button class="ghost" data-act="close">ביטול</button>
+    <p class="note" style="text-align:center">${one ? 'החודש יישאר פתוח' : 'החודשים יישארו פתוחים'} לשינויים עד שסוגרים את האפליקציה</p>`, {
+    mount(sh) { $('#cw-go', sh).addEventListener('click', () => { S.unlocked = S.unlocked || {}; ms.forEach(m => { S.unlocked[m] = true; }); closeSheet(); go(); refreshSheets(); }); }
+  });
 }
 
 /* ---- transaction detail ---- */
@@ -1333,7 +1380,8 @@ function txSheet(id) {
         ${t.note ? `<div class="s">📝 ${esc(t.note)}</div>` : ''}${t.refundExp ? `<div class="s">${t.refundDone ? '✓ ההחזר התקבל' : `צפוי החזר ${ils(t.refundAmt || t.amount)}`}${t.refundGot ? ` · חזרו ${ils(t.refundGot)}` : ''}</div>${(rfState(id).refunds).map(r => { const x = findTx(r); return x ? `<div class="s"><button class="catlink" data-act="tx" data-id="${esc(r)}">↩︎ ${ils(Math.abs(x.amount))} ב-${dShort(x.date)} ›</button></div>` : ''; }).join('')}` : ''}
         ${t.preBudget && t.refundExp ? `<div class="s">מלפני תחילת התקציב – לא נספרת. ההחזרים עליה יורדים מהסעיף שלה.</div>` : ''}
         ${t.rfOf ? `<div class="s"><button class="catlink" data-act="tx" data-id="${esc(t.rfOf)}">↩︎ החזר על: ${esc(rfLabel(t.rfOf))} ›</button></div>` : ''}</div>
-      <div class="actlist">${c ? `<button data-act="cat" data-id="${esc(c.id)}">לסעיף "${esc(c.name)}" – כל התנועות בו <span>›</span></button>` : ''}${acts}</div>`;
+      ${lockedMonths([t.month || String(t.date || '').slice(0, 7)]).length ? `<p class="note lockline">🔒 החודש ${sheetName(t.month || String(t.date).slice(0, 7))} סגור באקסל – לצפייה בלבד. שינוי יבקש אישור.</p>` : ''}
+      <div class="actlist${lockedMonths([t.month || String(t.date || '').slice(0, 7)]).length ? ' locked' : ''}">${c ? `<button data-act="cat" data-id="${esc(c.id)}">לסעיף "${esc(c.name)}" – כל התנועות בו <span>›</span></button>` : ''}${acts}</div>`;
   }, {live: true});
 }
 function setOv(id, patch) { D.ov[id] = {...(D.ov[id] || {}), ...patch}; for (const k in D.ov[id]) if (D.ov[id][k] == null) delete D.ov[id][k]; save(); render(); refreshSheets(); }
@@ -1361,8 +1409,13 @@ function manualSheet(orig, presetCat) {
           read(); const a = Math.abs(num(st.amount));
           if (!a) return toast('צריך סכום'); if (!catById(st.cat)) return toast('צריך לבחור סעיף');
           const rec = {id: orig ? orig.id : 'm' + uid(), date: st.date || todayStr(), amount: mode === 'refund' ? -a : a, cat: st.cat, desc: st.desc, pay: st.pay, person: st.person, note: st.note};
-          if (orig) D.manual = D.manual.map(x => x.id === orig.id ? rec : x); else D.manual.push(rec);
-          save(); closeSheet(e); render(); refreshSheets(); toast('נשמר');
+          const doSave = () => {
+            if (orig) D.manual = D.manual.map(x => x.id === orig.id ? rec : x); else D.manual.push(rec);
+            save(); closeSheet(e); render(); refreshSheets(); toast('נשמר');
+          };
+          const lockedM = lockedMonths([rec.date.slice(0, 7), orig ? String(orig.date).slice(0, 7) : '']);
+          if (lockedM.length) return closedWarn(lockedM, doSave);
+          doSave();
         }
       });
       function read() { st.amount = $('#m-amt', sh).value; st.desc = $('#m-desc', sh).value.trim(); st.date = $('#m-date', sh).value; st.pay = $('#m-pay', sh).value; st.note = $('#m-note', sh).value.trim(); }
@@ -1638,6 +1691,15 @@ async function importExcel(file) {
     if (String(type).trim() === 'הכנסה') c.kind = 'income'; else if (c.kind === 'income') c.kind = 'variable';
     newCats.push(c); seenC.add(c.id);
   }
+  // a section of the app that Excel does not have, but that is the same name a little differently written
+  // ("הכנסות נוספות והחזרי הוצאות" / "הכנסות נוספות"): Excel already counts its lines in that section, so here
+  // it is merged into it – its lines, keywords, fixed charges and expected income move over, and it is removed
+  const merged = [];
+  for (const c of cats().filter(x => !seenC.has(x.id))) {
+    const k = catKey(c.name), to = newCats.filter(x => { const o = catKey(x.name); return o === k || o.startsWith(k + ' ') || k.startsWith(o + ' '); });
+    if (to.length !== 1) continue;
+    mergeCat(c.id, to[0].id); merged.push([c.name, to[0].name]);
+  }
   const hidden = cats().filter(c => !seenC.has(c.id));
   hidden.forEach(c => { c.archived = true; });
   D.cfg.groups = [...groups, ...D.cfg.groups.filter(g => !seenG.has(g.id))];
@@ -1650,6 +1712,13 @@ async function importExcel(file) {
   const closed = {};
   for (const [sn, cname, amt] of cm) { const m = sheetToMonth(sn); if (!m) continue; closed[m] = closed[m] || {}; const c = catByName(String(cname).trim()); if (c && num(amt)) closed[m][c.id] = (closed[m][c.id] || 0) + num(amt); }
   D.closed = closed;
+  // the lines Excel has in every closed month (amount + the note of the cell): the breakdown shown for closed months
+  const det = rows('פירוט חודשים סגורים');
+  if (det) {
+    const cd = {};
+    for (const [sn, cname, amt, note] of det) { const m = sheetToMonth(sn), c = catByName(String(cname).trim()); if (!m || !c || !num(amt)) continue; (cd[m] = cd[m] || []).push({c: c.id, a: num(amt), n: String(note || '').replace(/\s+/g, ' ').trim()}); }
+    D.closedDet = cd;
+  } else delete D.closedDet;
   const fx = syncFixed(rows('חיובים קבועים'));
   D.meta.excelSync = Date.now();
   recategorize(); save(); stack.slice().forEach(e => closeSheet(e)); render();
@@ -1658,6 +1727,7 @@ async function importExcel(file) {
     <div class="stat"><div><b>${newCats.length}</b><span>סעיפים${added ? ` (${added} חדשים)` : ''}</span></div><div><b>${kx.length}</b><span>מילות מפתח</span></div><div><b>${cms.length}</b><span>חודשים סגורים</span></div></div>
     ${cms.length ? `<p class="note">החודשים ${cms.map(sheetName).join(', ')} מוצגים עכשיו לפי האקסל – מדויק ✓, ולא יופיעו יותר במסך "לבדיקה".</p>` : ''}
     ${renamed.length ? `<p class="note">שם הסעיף עודכן לשם שבאקסל (התנועות שלו נשארו בו): ${renamed.map(([o, n]) => `${esc(o)} ← ${esc(n)}`).join(', ')}</p>` : ''}
+    ${merged.length ? `<p class="note">סעיף שכתוב קצת אחרת אוחד עם הסעיף שבאקסל, עם כל התנועות שלו: ${merged.map(([o, n]) => `${esc(o)} ← ${esc(n)}`).join(', ')}</p>` : ''}
     ${hidden.filter(c => !wasHidden.has(c.id)).length ? `<p class="note">סעיפים שלא קיימים באקסל הוסתרו: ${hidden.filter(c => !wasHidden.has(c.id)).map(c => esc(c.name)).join(', ')}</p>` : ''}
     ${fx && (fx.ch.length || fx.ask.length) ? `<div class="label">חיובים קבועים מהאשראי והעו"ש</div><div class="card">${fx.ch.map(x => `<div class="note" style="margin:4px 0">${fxChangeLine(x)}</div>`).join('')}${fx.ask.length ? `<div class="note" style="margin:6px 0">${fx.ask.length === 1 ? 'חיוב אחד דומה' : fx.ask.length + ' חיובים דומים'} לתנועה קבועה שהגדרת – השאלה מחכה במסך "לבדיקה".</div>` : ''}</div>` : fx ? '<p class="note">חיובים קבועים: אין שינוי מהפעם הקודמת.</p>' : ''}
     <button class="primary" data-act="close">מעולה</button>`);
@@ -2009,7 +2079,10 @@ const ACT = {
 document.addEventListener('click', ev => {
   const el = ev.target.closest('[data-act]'); if (!el) return;
   const f = ACT[el.dataset.act]; if (!f) return;
-  ev.preventDefault(); f(el, ev);
+  ev.preventDefault();
+  const lm = lockedMonths(actMonths(el.dataset.act, el));
+  if (lm.length) return closedWarn(lm, () => f(el, ev));
+  f(el, ev);
 });
 $('#f-chat').addEventListener('change', async ev => { const f = ev.target.files[0]; ev.target.value = ''; stack.slice().forEach(e => closeSheet(e)); await importFile(f); });
 $('#f-xl').addEventListener('change', async ev => { const f = ev.target.files[0]; ev.target.value = ''; await importExcel(f); });
@@ -2068,7 +2141,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.6';
+const APP_VERSION = '3.7';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
