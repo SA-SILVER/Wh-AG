@@ -287,3 +287,22 @@ body:has(.ov.on) .toast.on{transform:translateX(-50%)}
 .daytbl td{padding:6px 4px;border-bottom:1px solid var(--line,#f1f1f1)}
 .daytbl th:not(:first-child),.daytbl td:not(:first-child){text-align:left}
 .daytbl tfoot td{font-weight:700;border-top:2px solid var(--line,#ddd);border-bottom:0}
+
+/* home: four boxes in two columns – income | expenses, then balance | fixed */
+.stat.kpi.k2{grid-template-columns:repeat(2,1fr);gap:10px}
+.stat.kpi.k2 div{cursor:pointer}
+.stat.kpi.k2 div:nth-child(-n+2){padding:16px 12px}
+.stat.kpi.k2 div:nth-child(-n+2) b{font-size:30px}
+.stat.kpi.k2 div:nth-child(n+3) b{font-size:20px}
+.stat.kpi.k2 b small{font-size:17px;font-weight:700}
+.stat.kpi.k2 span.sub{font-size:13px;color:var(--muted)}
+.stat.kpi.k2 div.inc span:first-child::before{background:#7CC9A4}
+.stat.kpi.k2 div.exp span:first-child::before{background:#F0A38C}
+.stat.kpi.k2 div.exp b{color:#9C4A33}
+.stat.kpi.k2 div.bal span:first-child::before{background:#9FC5EC}
+.stat.kpi.k2 div.fx span:first-child::before{background:#C9B3EA}
+.stat.kpi.k2 .mbar{display:block;height:6px;border-radius:6px;background:#F4EEF4;margin:6px 0 2px;overflow:hidden;position:relative}
+.stat.kpi.k2 .mbar i{position:absolute;top:0;bottom:0;right:0;border-radius:6px;background:#E0876E}
+.stat.kpi.k2 .mbar.g{background:#E3F5EC} .stat.kpi.k2 .mbar.g i{background:#23805A}
+h1.hero.month{margin:14px 6px 12px}
+.stat.kpi.k2 b.green{color:var(--green)} .stat.kpi.k2 b.red{color:var(--red)}

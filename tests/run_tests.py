@@ -114,10 +114,12 @@ def main():
         check('data is kept in the browser database (IndexedDB)', n == 5, n)
 
         print('undo')
-        ev("lastTapAt = Date.now(); setOv(D.chat[0].id, {skip: true});")
+        # a new action (not grouped with the saves just before it, which one undo would also take back)
+        ev("undoGroupTill = 0; lastTapAt = Date.now(); setOv(D.chat[0].id, {skip: true});")
         pg.wait_for_timeout(100)
         check('a change offers "ביטול"', pg.locator('#toast .undo').count() == 1)
         ev("doUndo()")
+        wait_js(pg, "D && D.chat && D.chat.length > 0")   # undo puts back a copy of the data; wait until it is in place
         check('undo brings it back', ev("!(D.ov[D.chat[0].id] || {}).skip"))
 
         print('excel file from the workbook')
@@ -237,6 +239,18 @@ def main():
         ev("S.month = '2026-09'; ACT.view({dataset: {v: 'home'}})")
         txt = pg.locator('#app').inner_text()
         check('closed month says עודף/חוסר, not "צפויה"', ('עודף' in txt or 'חוסר' in txt) and 'יתרה צפויה' not in txt, txt[:300])
+
+        print('home: four boxes')
+        ev("S.month = '2026-11'; ACT.view({dataset: {v: 'home'}})"); pg.wait_for_timeout(200)
+        h = ev("document.querySelector('h1.hero').textContent.replace(/\\s+/g, ' ').trim()")
+        check('the title is the month and "עד היום" (no big amount)', h == 'נובמבר עד היום', h)
+        boxes = ev("[...document.querySelectorAll('.stat.kpi.k2 > div > span:first-child')].map(e => e.textContent)")
+        check('four boxes in order: income, expenses, balance, fixed (RTL: income right, expenses left)', boxes[0] == 'הכנסות' and boxes[1] == 'הוצאות' and boxes[2] in ('יתרה צפויה', 'חוסר צפוי') and boxes[3] == 'מתוכן קבועות', boxes)
+        r = ev("(() => { const d = dash('2026-11'), b = [...document.querySelectorAll('.stat.kpi.k2 b')].map(e => e.textContent); return {b, spent: d.spent, inc: d.incExp}; })()")
+        check('expenses box = what went out so far, with ₪', r['b'][1].replace(',', '').startswith(str(int(r['spent']))) and '₪' in r['b'][1], r)
+        check('income box = expected income, with ₪', r['b'][0].replace(',', '').startswith(str(int(r['inc']))) and '₪' in r['b'][0], r)
+        check('the expenses box opens "פירוט"', (pg.locator('.stat.kpi.k2 .exp').click(), pg.wait_for_timeout(200), ev("S.view"))[2] == 'data')
+        ev("ACT.view({dataset: {v: 'home'}})")
 
         print('data')
         ev("S.month = '2026-11'; S.f.sort = 'amt'; ACT.view({dataset: {v: 'data'}})")

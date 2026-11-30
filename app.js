@@ -763,7 +763,9 @@ function groupsUpTo(m, day) {
 }
 function viewHome() {
   const d = dash(S.month), pm = addM(S.month, -1), prev = dash(pm), cur = S.month === curMonth(), future = S.month > curMonth(), past = !cur && !future;
-  const hero = cur ? `עד היום <span class="script">יצאו</span> החודש<span class="amt">${ils(d.spent, 0)}</span>` : future ? `ב${mName(S.month)} <span class="script">צפויות</span> הוצאות של<span class="amt">${ils(d.total, 0)}</span>` : `ב${mName(S.month)} <span class="script">יצאו</span><span class="amt">${ils(d.total, 0)}</span>`;
+  // the month and how far it goes; the amounts themselves are in the four boxes below
+  const hero = `${mName(S.month)} <span class="script">${cur ? 'עד היום' : future ? 'צפוי' : 'בסיכום'}</span>`;
+  const expV = future ? d.total : d.spent;
   const ti = d.closed ? '' : tips().map(x => `<div class="card insight"><button class="x" data-act="dismiss" data-id="${x.id}" aria-label="סגירה">✕</button><p data-act="${x.act}" data-v="${x.v || ''}">${x.t}</p>${x.icon}</div>`).join('');
   const groups = D.cfg.groups.filter(g => d.byGroup[g.id]).sort((a, b) => d.byGroup[b.id] - d.byGroup[a.id]);
   const mx = Math.max(1, ...groups.map(g => d.byGroup[g.id]));
@@ -776,17 +778,19 @@ function viewHome() {
   const pAll = pendingChat().length;
   const fxTot = d.closed ? cats().filter(c => c.kind === 'fixed').reduce((s, c) => s + (d.md.byCat[c.id] || 0), 0) : sumA(d.exp.filter(t => t.src === 'fixed' || (catById(t.cat) || {}).kind === 'fixed'));
   const upN = d.upcoming.length;
+  // the fixed charges that already went out (this month: the ones still to come are shown under them)
+  const fxSoFar = cur && !d.closed ? Math.max(0, fxTot - d.upc) : fxTot;
   const days = D.meta.dirtySince ? Math.floor((Date.now() - D.meta.dirtySince) / 864e5) : 0;
-  return `<h1 class="hero">${hero}</h1>
+  return `<h1 class="hero month">${hero}</h1>
     ${d.closed ? `<div style="text-align:center;margin:-8px 0 12px"><span class="tag ok">✓ מדויק – לפי האקסל (נסגר)</span></div>` : ''}
     ${days >= 7 && !S.dismissed.has('bk') ? `<button class="banner" data-act="backup" style="background:#FDEAF1"><span>💾 יש שינויים שלא גובו כבר ${days} ימים</span><b>לגבות ←</b></button>` : ''}
     ${staleBanner(cur)}
     ${pAll && !d.closed ? `<button class="banner" data-act="view" data-v="review" data-rv="todo"><span>${d.md.pend ? `${d.md.pend === 1 ? 'שורה אחת' : d.md.pend + ' שורות'} ב${mName(S.month)}${pAll > d.md.pend ? ` (${pAll} בסך הכל)` : ''}` : `${pAll === 1 ? 'שורה אחת' : pAll + ' שורות'} מחודשים אחרים`} עוד בלי סעיף, ולא נספרות</span><b>לסדר ←</b></button>` : ''}
-    <div class="stat kpi">
-      <div data-act="incdet"><span>הכנסות</span><b>${fmt(d.incExp, 0)}</b><span>${d.incIn < d.incExp ? `נכנס ${fmt(d.incIn, 0)}` : d.incExp ? 'הכל נכנס' : '—'}</span></div>
-      ${past ? `<div data-act="view" data-v="review" data-rv="fixed"><span>מתוכן קבועות</span><b>${fmt(fxTot, 0)}</b><span>משכנתא, הו"ק וכד'</span></div>`
-        : `<div data-act="view" data-v="review" data-rv="fixed"><span>עוד צפוי לרדת</span><b>${fmt(d.upc, 0)}</b><span>${upN ? `${upN === 1 ? 'חיוב קבוע אחד' : upN + ' חיובים קבועים'}` : 'הקבועות כבר ירדו'}</span></div>`}
-      <div data-act="baldet"><span>${past ? (d.bal >= 0 ? 'עודף' : 'חוסר') : (d.bal >= 0 ? 'יתרה צפויה' : 'חוסר צפוי')}</span><b class="${d.bal < 0 ? 'red' : ''}">${fmt(Math.abs(d.bal), 0)}</b><span>${!d.incExp ? 'אין הכנסות מוגדרות' : !past && d.upc ? 'כולל הקבועות שצפויות לרדת' : 'הכנסות פחות הוצאות'}</span>${d.closed ? '' : monthLeft(S.month)}</div>
+    <div class="stat kpi k2">
+      <div class="inc" data-act="incdet"><span>הכנסות</span><b>${fmt(d.incExp, 0)} <small>₪</small></b>${d.incExp ? `<i class="mbar g"><i style="width:${Math.min(100, Math.max(0, d.incIn / d.incExp * 100))}%"></i></i>` : ''}<span class="sub">${d.incIn < d.incExp ? `נכנס ${fmt(d.incIn, 0)}` : d.incExp ? 'הכל נכנס' : '—'}</span></div>
+      <div class="exp" data-act="view" data-v="data"><span>הוצאות</span><b>${fmt(expV, 0)} <small>₪</small></b>${d.incExp ? `<i class="mbar"><i style="width:${Math.min(100, Math.max(0, expV / d.incExp * 100))}%"></i></i>` : ''}<span class="sub">${d.incExp ? `${Math.round(expV / d.incExp * 100)}% מההכנסות` : 'כולל הקבועות'}</span></div>
+      <div class="bal" data-act="baldet"><span>${past ? (d.bal >= 0 ? 'עודף' : 'חוסר') : (d.bal >= 0 ? 'יתרה צפויה' : 'חוסר צפוי')}</span><b class="${d.bal < 0 ? 'red' : 'green'}">${fmt(Math.abs(d.bal), 0)}</b><span class="sub">${!d.incExp ? 'אין הכנסות מוגדרות' : !past && d.upc ? 'כולל הקבועות שצפויות לרדת' : 'הכנסות פחות הוצאות'}</span>${d.closed ? '' : monthLeft(S.month)}</div>
+      <div class="fx" data-act="view" data-v="review" data-rv="fixed"><span>מתוכן קבועות</span><b>${fmt(fxSoFar, 0)}</b><span class="sub">${cur && d.upc ? `עוד צפוי לרדת: ${fmt(d.upc, 0)}` : 'משכנתא, הו"ק וכד\''}</span></div>
     </div>
     ${ti ? `<div class="panel">${ti}</div>` : ''}
     <div class="sec-title"><h2>לאן <span class="script blue">הלך</span> הכסף?</h2><div class="chip">${pTot ? (cur ? `עד ${today} ב${mName(pm)}: ${ils(pTot, 0)}` : `${mName(pm)}: ${ils(pTot, 0)}`) : ''}</div></div>
@@ -2198,7 +2202,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.10';
+const APP_VERSION = '3.11';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
