@@ -781,7 +781,7 @@ function viewHome() {
   // the fixed charges that already went out (this month: the ones still to come are shown under them)
   const fxSoFar = cur && !d.closed ? Math.max(0, fxTot - d.upc) : fxTot;
   const days = D.meta.dirtySince ? Math.floor((Date.now() - D.meta.dirtySince) / 864e5) : 0;
-  return `<h1 class="hero month">${hero}</h1>
+  return `<h1 class="hero month">${hero}<button class="shbtn" data-act="share" aria-label="שיתוף או ייצוא של החודש" title="שיתוף">${I.share}</button></h1>
     ${d.closed ? `<div style="text-align:center;margin:-8px 0 12px"><span class="tag ok">✓ מדויק – לפי האקסל (נסגר)</span></div>` : ''}
     ${days >= 7 && !S.dismissed.has('bk') ? `<button class="banner" data-act="backup" style="background:#FDEAF1"><span>💾 יש שינויים שלא גובו כבר ${days} ימים</span><b>לגבות ←</b></button>` : ''}
     ${staleBanner(cur)}
@@ -1279,7 +1279,7 @@ function catSheet(id) {
     const ms = []; for (let i = 5; i >= 0; i--) ms.push(addM(S.month, -i));
     const vals = ms.map(m => monthData(m).byCat[id] || 0), mx = Math.max(1, ...vals.map(Math.abs));
     const prev3 = [1, 2, 3].map(k => monthData(addM(S.month, -k)).byCat[id] || 0), avg = prev3.reduce((a, b) => a + b, 0) / 3;
-    return `${head(esc(c.name))}
+    return `${headShare(esc(c.name), 'c', id)}
       <div class="card"><div class="chip">${esc(groupById(c.group)?.name || '')} · ${mLabel(S.month)}</div>
         <div class="fl-row" style="margin-top:10px"><div><div class="chip">${isIncome(c) ? 'נכנס' : 'יצא'}</div><div class="num ${isIncome(c) ? 'green' : ''}">${ils(tot)}</div></div>
         <div style="text-align:left"><div class="chip">ממוצע 3 חודשים קודמים</div><div class="num" style="font-size:17px">${avg ? ils(avg, 0) : '—'}</div></div></div></div>
@@ -1300,7 +1300,7 @@ function groupSheet(gid) {
     const all = dash(S.month).total, pc = (v, t) => t ? Math.round(v / t * 100) : 0;
     // first the share of all the month's expenses (same number base as the home screen), then the share of this group
     const pcts = c => isIncome(c) ? `${pc(md.byCat[c.id], tot)}% מ${esc(g.name)}` : `${pc(md.byCat[c.id], all)}% מכל ההוצאות · ${pc(md.byCat[c.id], tot)}% מ${esc(g.name)}`;
-    return `${head(esc(g.name))}<div class="card fl-row"><span class="chip">${mLabel(S.month)}</span><span class="num">${ils(tot)}</span></div>
+    return `${headShare(esc(g.name), 'g', gid)}<div class="card fl-row"><span class="chip">${mLabel(S.month)}</span><span class="num">${ils(tot)}</span></div>
       <div class="card" style="margin-top:10px;padding:6px 14px">${gc.map(c => `<button class="catrow" data-act="cat" data-id="${esc(c.id)}"><div class="t"><b>${esc(c.name)}</b><b>${ils(md.byCat[c.id])}</b></div>
         <div class="bar ${isIncome(c) ? 'g' : ''}"><i style="width:${Math.abs(md.byCat[c.id]) / mx * 100}%"></i></div><div class="foot"><span>${cnt(c.id)} תנועות</span><span>${pcts(c)}</span></div></button>`).join('') || '<p class="note">אין תנועות</p>'}</div>`;
   }, {live: true, month: true});
@@ -2045,6 +2045,445 @@ async function doExport(from, to, inclOpen) {
   toast(`הקובץ ירד${pendSkipped ? ` · ${pendSkipped} שורות בלי סעיף לא נכללו` : ''}${overflow.length ? ` · יותר מ-50 שורות ב: ${overflow.join(', ')}` : ''}`, 5000);
 }
 
+/* =============== sharing: a picture or a PDF of the month or of one section ===============
+   Everything is made here, inside the phone: the picture is drawn on a canvas with the app's own fonts, the PDF is built
+   from such pictures, and the file goes straight to the phone's share menu (or to the downloads folder). Nothing is sent
+   anywhere by the app and nothing is kept: the file exists only until the share menu takes it.
+   What goes into the file is chosen on the "שיתוף" screen, and the preview there is the file itself. */
+I.share = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v6a2 2 0 002 2h10a2 2 0 002-2v-6"/></svg>';
+const SH_C = {bg: '#FFFCF8', paper: '#FFFFFF', ink: '#22243F', muted: '#5A5C78', line: '#F1EFF4', line2: '#E6E2EC', prim: '#2B2340', big: '#9C4A33', acc: '#C2563F', chip: '#F1EFF4', green: '#23805A', red: '#D93D5E'};
+const SH_F = "'Varela Round', system-ui, sans-serif", SH_A = "'Amatic SC', cursive";
+const SH_W = 420, SH_SCALE = 1080 / 420;                       // pictures: 1080 px wide
+const PW = 794, PH = 1123, PM = 56, PS = 1240 / 794;          // PDF pages: A4, 1240×1754 px
+const SH_WHO = ['#F0A38C', '#9FC5EC', '#C9B3EA', '#B5DB94', '#F2D27A', '#F4A9C6'];
+async function shFonts() { try { await Promise.all([document.fonts.load(`16px ${SH_F}`, 'אבג 0123 ₪'), document.fonts.load(`700 16px ${SH_A}`, 'אבג 0123')]); } catch {} }
+
+// a small drawing kit; in a "dry" run it only measures, so the height of a picture is known before it is drawn
+function shG(ctx, dry) {
+  const font = o => `${o.w || 400} ${o.size || 14}px ${o.f || SH_F}`;
+  return {
+    t(s, x, y, o = {}) { s = String(s); ctx.font = font(o); const w = ctx.measureText(s).width; if (!dry) { ctx.direction = o.dir || 'rtl'; ctx.textAlign = o.al || 'right'; ctx.fillStyle = o.c || SH_C.ink; ctx.fillText(s, x, y); } return w; },
+    w(s, o = {}) { ctx.font = font(o); return ctx.measureText(String(s)).width; },
+    fit(s, max, o = {}) { s = String(s); ctx.font = font(o); if (ctx.measureText(s).width <= max) return s; while (s.length > 1 && ctx.measureText(s + '…').width > max) s = s.slice(0, -1); return s.trimEnd() + '…'; },
+    r(x, y, w, h, rad, fill, stroke) {
+      if (dry || !(w > 0) || !(h > 0)) return;
+      ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w, h, Math.min(rad, w / 2, h / 2)); else ctx.rect(x, y, w, h);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
+    },
+    line(x1, y, x2, c) { if (!dry) { ctx.fillStyle = c || SH_C.line; ctx.fillRect(x1, y, x2 - x1, 1); } },
+    dot(x, y, r, c) { if (!dry) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = c; ctx.fill(); } },
+  };
+}
+function shRender(W, draw, scale, bg) {
+  const h = Math.ceil(draw(shG(document.createElement('canvas').getContext('2d'), true)));
+  const cv = document.createElement('canvas'); cv.width = Math.round(W * scale); cv.height = Math.round(h * scale);
+  const ctx = cv.getContext('2d'); ctx.setTransform(scale, 0, 0, scale, 0, 0); ctx.fillStyle = bg || SH_C.bg; ctx.fillRect(0, 0, W, h);
+  draw(shG(ctx, false)); return cv;
+}
+const shBlob = (cv, type, q) => new Promise((res, rej) => cv.toBlob(b => b ? res(b) : rej(new Error('canvas')), type, q));
+
+// ---- what goes on the pictures ----
+const shAmt = (v, dec) => `${v < 0 ? '−' : ''}${ils(Math.abs(v), dec ?? 0)}`;
+function shCmp(v, p, pm, cur) {
+  if (!p) return '';
+  const d = Math.round((v - p) / Math.abs(p) * 100);
+  return d === 0 ? `כמו ב${mName(pm)}` : `${Math.abs(d)}% ${d < 0 ? 'פחות' : 'יותר'} ${cur ? `מאותם ימים ב${mName(pm)}` : `מ${mName(pm)}`}`;
+}
+const shWho = t => t.person || (t.src === 'fixed' || t.src === 'income' ? 'קבועות' : t.src === 'manual' ? 'ידני' : t.src === 'card' ? 'אשראי' : t.src === 'bank' ? 'בנק' : 'אחר');
+// a line's text: the section's name, and the description only when it was chosen
+function shRowText(t, O, withCat) {
+  const c = catById(t.cat), cn = c ? c.name : '', parts = [];
+  if (withCat && cn) parts.push(cn);
+  if (O.desc) { const ds = String(t.desc || '').trim(); if (ds && ds !== cn) parts.push(ds); }
+  return parts.join(' · ') || cn || '—';
+}
+const shUntil = () => { const li = D.meta.lastImport; return li && li.until ? li.until.slice(0, 10) : ''; };
+function shMonth(m) {
+  const d = dash(m), pm = addM(m, -1), cur = m === curMonth(), future = m > curMonth(), past = !cur && !future, hasPrev = pm >= minMonth();
+  const day = +todayStr().slice(8);
+  const pBy = !hasPrev ? {} : cur ? groupsUpTo(pm, day) : dash(pm).byGroup;
+  const pTot = !hasPrev ? 0 : cur ? Object.values(pBy).reduce((s, v) => s + v, 0) : dash(pm).total;
+  const groups = D.cfg.groups.filter(g => d.byGroup[g.id]).sort((a, b) => d.byGroup[b.id] - d.byGroup[a.id]).map(g => ({id: g.id, name: g.name, v: d.byGroup[g.id], pv: pBy[g.id] || 0, bar: groupStyle(g).bar}));
+  return {m, d, pm, cur, future, past, hasPrev, pTot, groups, exp: future ? d.total : d.spent, total: d.total, upc: cur ? d.upc : 0, inc: d.incExp, bal: d.bal,
+    balLabel: past ? (d.bal >= 0 ? 'עודף' : 'חוסר') : (d.bal >= 0 ? 'יתרה צפויה' : 'חוסר צפוי'),
+    big: d.exp.filter(t => t.src !== 'fixed').sort((a, b) => b.amount - a.amount).slice(0, 5), closed: d.closed, until: shUntil()};
+}
+function shSection(m, k, id) {
+  const md = monthData(m), xl = md.closed && D.closedDet && D.closedDet[m];
+  const inSec = t => !t.pending && (k === 'c' ? t.cat === id : (catById(t.cat) || {}).group === id);
+  const lines = (xl ? xlTxs(m) : md.list).filter(inSec).sort((a, b) => a.date.localeCompare(b.date) || String(a.time || '').localeCompare(String(b.time || '')));
+  const g = k === 'g' ? groupById(id) : null, c = k === 'c' ? catById(id) : null;
+  const cs = g ? cats().filter(x => x.group === id) : c ? [c] : [];
+  const tot = cs.reduce((s, x) => s + (md.byCat[x.id] || 0), 0);
+  const pm = addM(m, -1), cur = m === curMonth(), hasPrev = pm >= minMonth();
+  let pTot = 0;
+  if (hasPrev && cur) { const lim = `${pm}-${pad(Math.min(+todayStr().slice(8), daysIn(pm)))}`; pTot = monthTx(pm).filter(t => inSec(t) && t.date <= lim).reduce((s, t) => s + t.amount, 0); }
+  else if (hasPrev) { const pmd = monthData(pm); pTot = cs.reduce((s, x) => s + (pmd.byCat[x.id] || 0), 0); }
+  const income = cs.length > 0 && cs.every(isIncome), all = dash(m).total;
+  const gg = g || (c && groupById(c.group));
+  return {m, k, pm, cur, name: (g || c || {}).name || '', lines, tot, pTot, income, pct: !income && all ? Math.round(tot / all * 100) : null,
+    subs: g ? cs.filter(x => md.byCat[x.id]).sort((a, b) => md.byCat[b.id] - md.byCat[a.id]).map(x => ({name: x.name, v: md.byCat[x.id]})) : [],
+    bar: gg ? groupStyle(gg).bar : '#C9B3EA', closed: md.closed, until: shUntil()};
+}
+
+// ---- the parts every picture shares ----
+function shHead(G, y, tag) {
+  G.t('איפה הכסף', SH_W - 30, y + 15, {size: 13, c: SH_C.muted});
+  shChip(G, tag, 30, y, 'left');
+}
+function shChip(G, s, x, y, al) {
+  const w = G.w(s, {size: 12.5}) + 22, x0 = al === 'left' ? x : x - w;
+  G.r(x0, y, w, 26, 13, SH_C.chip); G.t(s, x0 + w / 2, y + 17.5, {size: 12.5, al: 'center', c: SH_C.prim});
+  return w;
+}
+// "<prefix><handwritten word><suffix>", read from the right; the prefix is shortened if it is too long
+function shTitle(G, y, prefix, word, suffix, right, size) {
+  size = size || 26; right = right || SH_W - 30;
+  const wo = {f: SH_A, w: 700, size: size * 1.75}, so = {size, c: SH_C.prim};
+  const ww = G.w(word, wo), sw = suffix ? G.w(suffix, so) : 0;
+  if (prefix) { const tail = / ב$/.test(prefix) ? ' ב' : ''; prefix = G.fit(prefix.slice(0, prefix.length - tail.length), Math.max(60, right - 30 - ww - sw - 10 - G.w(tail, so)), so) + tail; }
+  let x = right; const base = y + size * 1.55;
+  if (prefix) { G.t(prefix, x, base, so); x -= G.w(prefix, so); }
+  G.t(word, x, base, {...wo, c: SH_C.acc}); x -= ww;
+  if (suffix) G.t(suffix, x, base, so);
+  return y + size * 2.05;
+}
+function shTile(G, x, y, w, label, val, color) {
+  G.r(x, y, w, 60, 14, '#FFFFFF', SH_C.line2);
+  G.t(label, x + w - 14, y + 22, {size: 12, c: SH_C.muted});
+  G.t(val, x + w - 14, y + 47, {size: 20, c: color || SH_C.prim});
+}
+function shBars(G, y, items, total, color) {
+  const L = 30, R = SH_W - 30;
+  for (const it of items) {
+    const pc = total ? Math.round(it.v / total * 100) : 0, right = `${shAmt(it.v)} · ${pc}%`, rw = G.w(right, {size: 14});
+    G.t(G.fit(it.name, R - L - rw - 16, {size: 14}), R, y + 14, {size: 14});
+    G.t(right, L, y + 14, {size: 14, al: 'left'});
+    G.r(L, y + 21, R - L, 7, 3.5, SH_C.line);
+    const bw = (R - L) * Math.max(0, Math.min(1, total ? it.v / total : 0)); G.r(R - bw, y + 21, bw, 7, 3.5, it.bar || color);
+    y += 39;
+  }
+  return y;
+}
+function shLabel(G, y, s) { G.t(s, SH_W - 30, y + 14, {size: 13.5, c: SH_C.muted}); return y + 26; }
+function shRow(G, y, t, O, withCat) {
+  const L = 30, R = SH_W - 30, amt = shAmt(t.amount, Number.isInteger(r2(t.amount)) ? 0 : 2);
+  const aw = G.t(amt, L, y + 16, {size: 15, al: 'left'});
+  G.t(t.nodate ? '' : dShort(t.date).slice(0, 5), R, y + 16, {size: 12, c: SH_C.muted});
+  const tx = R - 46;
+  G.t(G.fit(shRowText(t, O, withCat), tx - L - aw - 14, {size: 14}), tx, y + 16, {size: 14});
+  let h = 24;
+  if (O.who) { G.t(shWho(t), tx, y + 33, {size: 11.5, c: SH_C.muted}); h = 40; }
+  G.line(L, y + h + 4, R);
+  return y + h + 10;
+}
+function shFoot(G, y, X) {
+  const L = 30, R = SH_W - 30;
+  G.line(L, y, R, SH_C.line2);
+  G.t(`נוצר ב־${dShort(todayStr())}`, R, y + 21, {size: 11.5, c: SH_C.muted});
+  G.t(X.closed ? 'מדויק – לפי האקסל ✓' : X.until ? `לפי ייצוא מהקבוצה עד ${dShort(X.until)}` : '', L, y + 21, {size: 11.5, c: SH_C.muted, al: 'left'});
+  return y + 34;
+}
+
+// ---- the month: a postcard ----
+function shDrawSum(G, M, O) {
+  const L = 30, R = SH_W - 30; let y = 28;
+  shHead(G, y, 'סיכום חודשי'); y += 40;
+  y = shTitle(G, y, '', mName(M.m), ' ' + M.m.slice(0, 4));
+  G.t(M.cur ? 'הוצאות עד היום' : M.future ? 'הוצאות צפויות' : 'הוצאות החודש', R, y + 13, {size: 13, c: SH_C.muted}); y += 20;
+  G.t(ils(M.exp, 0), R, y + 40, {size: 44, c: SH_C.big}); y += 54;
+  if (M.upc) { G.t(`ועוד ${ils(M.upc, 0)} קבועות שצפויות לרדת`, R, y + 13, {size: 12.5, c: SH_C.muted}); y += 24; }
+  const cmp = O.compare ? shCmp(M.exp, M.pTot, M.pm, M.cur) : '';
+  if (cmp) { shChip(G, cmp, R, y, 'right'); y += 38; }
+  if (O.income && M.inc) {
+    const tw = (R - L - 10) / 2;
+    shTile(G, R - tw, y, tw, 'הכנסות', ils(M.inc, 0));
+    shTile(G, L, y, tw, M.balLabel, ils(Math.abs(M.bal), 0), M.bal < 0 ? SH_C.red : SH_C.green);
+    y += 74;
+  }
+  y += 4;
+  const top = M.groups.slice(0, 5), rest = M.total - top.reduce((s, g) => s + g.v, 0);
+  if (!top.length) { G.t('אין עדיין הוצאות בחודש הזה', R, y + 14, {size: 14, c: SH_C.muted}); y += 30; }
+  y = shBars(G, y, top, M.total);
+  if (top.length && Math.abs(rest) >= 1) { G.t(`ועוד ${shAmt(rest)} בשאר הקבוצות`, R, y + 10, {size: 12.5, c: SH_C.muted}); y += 24; }
+  if (O.detail && M.big.length) { y += 10; y = shLabel(G, y, 'ההוצאות הגדולות'); for (const t of M.big) y = shRow(G, y, t, O, true); }
+  return shFoot(G, y + 10, M) + 4;
+}
+
+// ---- one group or section ----
+const SH_MAXROWS = 80;
+function shDrawSec(G, X, O) {
+  const L = 30, R = SH_W - 30; let y = 28;
+  shHead(G, y, X.k === 'g' ? 'קבוצה' : 'סעיף'); y += 40;
+  y = shTitle(G, y, X.name + ' ב', mName(X.m), '');
+  const big = ils(X.tot, 0), meta = `${X.lines.length} ${X.lines.length === 1 ? 'תנועה' : 'תנועות'}${X.pct != null ? ` · ${X.pct}% מכל ההוצאות` : ''}`;
+  G.t(big, R, y + 34, {size: 36, c: X.income ? SH_C.green : SH_C.big});
+  if (G.w(big, {size: 36}) + G.w(meta, {size: 12.5}) + 20 < R - L) { G.t(meta, L, y + 34, {size: 12.5, c: SH_C.muted, al: 'left'}); y += 48; }
+  else { y += 46; G.t(meta, R, y + 12, {size: 12.5, c: SH_C.muted}); y += 22; }
+  const cmp = O.compare ? shCmp(X.tot, X.pTot, X.pm, X.cur) : '';
+  if (cmp) { shChip(G, cmp, R, y, 'right'); y += 38; }
+  if (X.subs.length > 1) { y += 2; y = shLabel(G, y, 'לפי סעיפים'); y = shBars(G, y, X.subs, X.tot, X.bar); }
+  if (!X.lines.length) { G.t('אין תנועות בחודש הזה', R, y + 14, {size: 14, c: SH_C.muted}); y += 30; }
+  else if (O.detail) {
+    y += 4; y = shLabel(G, y, 'התנועות');
+    for (const t of X.lines.slice(0, SH_MAXROWS)) y = shRow(G, y, t, O, X.k === 'g');
+    if (X.lines.length > SH_MAXROWS) { G.t(`ועוד ${X.lines.length - SH_MAXROWS} תנועות – כולן בדוח ה־PDF`, R, y + 12, {size: 12.5, c: SH_C.muted}); y += 26; }
+  } else {
+    // by week, then who spent it (no descriptions at all)
+    y += 4; y = shLabel(G, y, 'לפי שבועות');
+    const dim = daysIn(X.m), wk = [0, 0, 0, 0];
+    for (const t of X.lines) wk[Math.min(3, Math.floor((+t.date.slice(8) - 1) / 7))] += t.amount;
+    const lab = ['1–7', '8–14', '15–21', `22–${dim}`], mx = Math.max(1, ...wk.map(Math.abs)), gap = 14, cw = (R - L - 3 * gap) / 4, H = 96;
+    wk.forEach((v, i) => {
+      const x = R - (i + 1) * cw - i * gap, h = Math.max(3, Math.abs(v) / mx * H);
+      G.t(v ? shAmt(v) : '—', x + cw / 2, y + 14 + (H - h), {size: 12, al: 'center'});
+      G.r(x, y + 22 + (H - h), cw, h, 9, X.bar);
+      G.t(lab[i], x + cw / 2, y + 22 + H + 17, {size: 11.5, c: SH_C.muted, al: 'center', dir: 'ltr'});
+    });
+    y += 22 + H + 30;
+    if (O.who) {
+      const by = {}; for (const t of X.lines) { const w = shWho(t); by[w] = (by[w] || 0) + t.amount; }
+      const ws = Object.entries(by).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])), sum = ws.reduce((s, [, v]) => s + Math.abs(v), 0);
+      if (ws.length > 1 && sum) {
+        y = shLabel(G, y, 'מי הוציא');
+        let x = R; ws.forEach(([, v], i) => { const w = (R - L) * Math.abs(v) / sum; G.r(x - w, y, w, 10, 0, SH_WHO[i % SH_WHO.length]); x -= w; });
+        y += 22;
+        for (let i = 0; i < ws.length; i += 2) {
+          [0, 1].forEach(j => { const e = ws[i + j]; if (!e) return; const cx = j ? (L + R) / 2 - 10 : R;
+            G.dot(cx - 5, y + 9, 5, SH_WHO[(i + j) % SH_WHO.length]); G.t(G.fit(`${e[0]} · ${shAmt(e[1])}`, (R - L) / 2 - 30, {size: 13}), cx - 16, y + 14, {size: 13}); });
+          y += 24;
+        }
+      }
+    }
+  }
+  return shFoot(G, y + 10, X) + 4;
+}
+
+// ---- the PDF report: A4 pages drawn the same way, laid out block by block ----
+function shFixedChanges(m) {
+  const pm = addM(m, -1); if (pm < minMonth() || !D.fixed.length) return null;
+  const now = fixedFor(m), was = new Map(fixedFor(pm).map(f => [f.fid, f])), out = [];
+  for (const f of now) {
+    const p = was.get(f.fid); was.delete(f.fid);
+    if (!p) out.push({c: '#9FC5EC', s: `חדש: ${f.desc} – ${ils(f.amount)}`});
+    else if (Math.abs(p.amount - f.amount) > 0.005) out.push({c: f.amount > p.amount ? '#F0A38C' : '#B5DB94', s: `${f.desc} ${f.amount > p.amount ? 'עלה' : 'ירד'}: ${ils(p.amount)} ← ${ils(f.amount)}`});
+  }
+  for (const p of was.values()) out.push({c: '#C9B3EA', s: `${p.desc} – לא חויב החודש (היה ${ils(p.amount)})`});
+  return out;
+}
+const shDelta = (v, p) => { if (!p) return v ? 'חדש' : '—'; const d = Math.round((v - p) / Math.abs(p) * 100); return d === 0 ? '0%' : `${d > 0 ? '▲' : '▼'} ${Math.abs(d)}%`; };
+function shPdfPages(M, O) {
+  const L = PM, R = PW - PM, blocks = [], B = (h, draw, keep) => blocks.push({h, draw, keep: !!keep});
+  const mlab = `${mName(M.m)} ${M.m.slice(0, 4)}`, cmp = O.compare && M.hasPrev, d = M.d;
+  const heading = s => B(44, (G, y) => { G.t(s, R, y + 30, {size: 18, c: SH_C.prim}); }, true);
+  // title
+  B(104, (G, y) => {
+    G.t('איפה הכסף · דוח חודשי', R, y + 14, {size: 13, c: SH_C.muted});
+    G.t(`נוצר ב־${dShort(todayStr())}`, L, y + 14, {size: 12.5, c: SH_C.muted, al: 'left'});
+    shTitle(G, y + 18, '', mName(M.m), ' ' + M.m.slice(0, 4), R, 30);
+    G.t(M.closed ? 'מדויק – לפי האקסל ✓' : M.until ? `לפי ייצוא מהקבוצה עד ${dShort(M.until)}` : '', L, y + 70, {size: 12.5, c: SH_C.muted, al: 'left'});
+    G.line(L, y + 92, R, SH_C.line2);
+  });
+  // the boxes on top
+  const tiles = [[M.cur ? 'הוצאות עד היום' : 'הוצאות', ils(M.exp, 0), SH_C.big]];
+  if (O.income && M.inc) tiles.push(['הכנסות', ils(M.inc, 0), SH_C.prim], [M.balLabel, ils(Math.abs(M.bal), 0), M.bal < 0 ? SH_C.red : SH_C.green]);
+  if (cmp && M.pTot) { const p = Math.round((M.exp - M.pTot) / Math.abs(M.pTot) * 100); tiles.push([M.cur ? `מול אותם ימים ב${mName(M.pm)}` : `מול ${mName(M.pm)}`, p === 0 ? 'אותו דבר' : `${Math.abs(p)}% ${p < 0 ? 'פחות' : 'יותר'}`, SH_C.prim]); }
+  B(104, (G, y) => {
+    const n = tiles.length, gap = 12, w = (R - L - gap * (n - 1)) / n;
+    tiles.forEach(([lab, val, c], i) => { const x = R - (i + 1) * w - i * gap; G.r(x, y + 6, w, 80, 16, '#FFFFFF', SH_C.line2);
+      G.t(G.fit(lab, w - 28, {size: 13}), x + w - 16, y + 32, {size: 13, c: SH_C.muted}); G.t(G.fit(val, w - 28, {size: 25}), x + w - 16, y + 68, {size: 25, c}); });
+  });
+  // expenses by group and section
+  const AX = R - 250, BX = AX - 104, PX = L + 160, CX = L + 62;   // right edges of the columns (amounts take ~90 px to the left of AX)
+  const md = d.md, day = +todayStr().slice(8);
+  let pByCat = {};
+  if (cmp) { if (M.cur) { const lim = `${M.pm}-${pad(Math.min(day, daysIn(M.pm)))}`; for (const t of monthTx(M.pm)) if (!t.pending && t.date <= lim) pByCat[t.cat] = (pByCat[t.cat] || 0) + t.amount; } else pByCat = monthData(M.pm).byCat; }
+  heading('הוצאות לפי קבוצה');
+  B(32, (G, y) => {
+    const o = {size: 12.5, c: SH_C.muted}; G.t('קבוצה / סעיף', R, y + 18, o); G.t('סכום', AX, y + 18, o); G.t('חלק מההוצאות', BX, y + 18, o);
+    if (cmp) { G.t(M.cur ? `עד ${day} ב${mName(M.pm)}` : mName(M.pm), PX, y + 18, o); G.t('שינוי', CX, y + 18, o); }
+    G.line(L, y + 28, R, SH_C.line2);
+  }, true);
+  const gs = D.cfg.groups.map(g => {
+    const cs = cats().filter(c => c.group === g.id && !isIncome(c)).map(c => ({c, v: md.byCat[c.id] || 0, p: pByCat[c.id] || 0})).filter(x => x.v || (cmp && x.p));
+    return {g, cs, v: cs.reduce((s, x) => s + x.v, 0), p: cs.reduce((s, x) => s + x.p, 0)};
+  }).filter(x => x.cs.length).sort((a, b) => b.v - a.v);
+  for (const x of gs) {
+    const bar = groupStyle(x.g).bar;
+    B(38, (G, y) => {
+      G.dot(R - 6, y + 18, 6, bar); G.t(G.fit(x.g.name, R - AX - 110, {size: 15.5}), R - 20, y + 23, {size: 15.5, c: SH_C.prim});
+      G.t(ils(x.v, 0), AX, y + 23, {size: 15.5, c: SH_C.prim});
+      G.r(BX - 100, y + 15, 100, 7, 3.5, SH_C.line); const bw = 100 * Math.max(0, Math.min(1, M.total ? x.v / M.total : 0)); G.r(BX - bw, y + 15, bw, 7, 3.5, bar);
+      G.t(`${M.total ? Math.round(x.v / M.total * 100) : 0}%`, BX - 108, y + 23, {size: 12.5, c: SH_C.muted});
+      if (cmp) { G.t(x.p ? ils(x.p, 0) : '—', PX, y + 23, {size: 14, c: SH_C.muted}); G.t(shDelta(x.v, x.p), CX, y + 23, {size: 13, c: x.v > x.p && x.p ? SH_C.big : SH_C.ink}); }
+      G.line(L, y + 36, R);
+    });
+    for (const s of x.cs) B(30, (G, y) => {
+      G.t(G.fit(s.c.name, R - AX - 110, {size: 13.5}), R - 20, y + 19, {size: 13.5});
+      G.t(shAmt(s.v), AX, y + 19, {size: 13.5});
+      G.t(`${M.total ? Math.round(s.v / M.total * 100) : 0}%`, BX, y + 19, {size: 12, c: SH_C.muted});
+      if (cmp) { G.t(s.p ? shAmt(s.p) : '—', PX, y + 19, {size: 12.5, c: SH_C.muted}); G.t(shDelta(s.v, s.p), CX, y + 19, {size: 12.5, c: SH_C.muted}); }
+      G.line(L, y + 28, R);
+    });
+  }
+  B(44, (G, y) => {
+    G.line(L, y + 2, R, SH_C.line2);
+    G.t('סה״כ הוצאות', R, y + 29, {size: 16, c: SH_C.prim}); G.t(ils(M.total, 0), AX, y + 29, {size: 16, c: SH_C.big});
+    if (M.upc) G.t(`מתוכן ${ils(M.upc, 0)} עוד צפויות`, BX, y + 29, {size: 12, c: SH_C.muted});
+    if (cmp) { const pt = gs.reduce((s, x) => s + x.p, 0); G.t(pt ? ils(pt, 0) : '—', PX, y + 29, {size: 14, c: SH_C.muted}); G.t(shDelta(M.total, pt), CX, y + 29, {size: 13}); }
+  });
+  // income
+  if (O.income && M.inc) {
+    const ic = cats().filter(c => isIncome(c) && md.byCat[c.id]);
+    B(16, () => {}); heading('הכנסות');
+    for (const c of ic) B(30, (G, y) => { G.t(c.name, R, y + 19, {size: 14}); G.t(shAmt(md.byCat[c.id]), AX, y + 19, {size: 14, c: SH_C.green}); G.line(L, y + 28, R); });
+    B(40, (G, y) => {
+      G.t('סה״כ הכנסות', R, y + 26, {size: 15, c: SH_C.prim}); G.t(ils(M.inc, 0), AX, y + 26, {size: 15, c: SH_C.green});
+      G.t(`${M.balLabel}: ${ils(Math.abs(M.bal), 0)}`, BX, y + 26, {size: 14, c: M.bal < 0 ? SH_C.red : SH_C.prim});
+    });
+  }
+  // fixed charges that changed since last month
+  const fc = cmp ? shFixedChanges(M.m) : null;
+  if (fc) {
+    B(16, () => {}); heading(`חיובים קבועים – מה השתנה מ${mName(M.pm)}`);
+    if (!fc.length) B(30, (G, y) => { G.t('אין שינויים בחיובים הקבועים', R, y + 19, {size: 14, c: SH_C.muted}); });
+    for (const f of fc) B(30, (G, y) => { G.dot(R - 5, y + 14, 5, f.c); G.t(G.fit(f.s, R - L - 20, {size: 14}), R - 18, y + 19, {size: 14}); });
+  }
+  // every line, by group
+  if (O.detail) {
+    const xl = md.closed && D.closedDet && D.closedDet[M.m];
+    const lines = (xl ? xlTxs(M.m) : md.list).filter(t => !t.pending);
+    const byG = new Map();
+    for (const t of lines) { const c = catById(t.cat); if (!c) continue; if (!byG.has(c.group)) byG.set(c.group, []); byG.get(c.group).push(t); }
+    const order = [...byG.entries()].map(([gid, ts]) => ({g: groupById(gid), ts: ts.sort((a, b) => a.date.localeCompare(b.date) || String(a.time || '').localeCompare(String(b.time || ''))), v: sumA(ts), inc: ts.every(t => isIncome(catById(t.cat)))}))
+      .filter(x => x.g).sort((a, b) => a.inc - b.inc || b.v - a.v);
+    const WX = L + 170, TX = R - 64, rowH = 30;
+    B(16, () => {}); heading('כל התנועות');
+    for (const x of order) {
+      const bar = groupStyle(x.g).bar;
+      B(40, (G, y) => { G.dot(R - 6, y + 21, 6, bar); G.t(x.g.name, R - 20, y + 26, {size: 15.5, c: SH_C.prim});
+        G.t(`${x.ts.length} ${x.ts.length === 1 ? 'תנועה' : 'תנועות'} · ${shAmt(x.v)}`, L, y + 26, {size: 13.5, c: SH_C.muted, al: 'left'}); G.line(L, y + 36, R, SH_C.line2); }, true);
+      for (const t of x.ts) B(rowH, (G, y) => {
+        G.t(t.nodate ? '' : dShort(t.date).slice(0, 5), R, y + 19, {size: 12.5, c: SH_C.muted});
+        const aw = G.t(shAmt(t.amount, Number.isInteger(r2(t.amount)) ? 0 : 2), L, y + 19, {size: 13.5, al: 'left', c: isIncome(catById(t.cat)) ? SH_C.green : SH_C.ink});
+        if (O.who) G.t(G.fit(shWho(t), WX - L - aw - 16, {size: 12.5}), WX, y + 19, {size: 12.5, c: SH_C.muted});
+        G.t(G.fit(shRowText(t, O, true), TX - (O.who ? WX + 14 : L + aw + 16), {size: 13.5}), TX, y + 19, {size: 13.5});
+        G.line(L, y + 28, R);
+      });
+    }
+  }
+  // pages: a block that doesn't fit starts a new page; a heading stays with what comes after it
+  const TOP2 = PM + 40, BOT = PH - 66, pages = [[]]; let y = PM;
+  blocks.forEach((b, i) => {
+    let need = b.h; for (let j = i; blocks[j] && blocks[j].keep && blocks[j + 1]; j++) need += blocks[j + 1].h;
+    if (y + need > BOT && pages[pages.length - 1].length && y > TOP2) { pages.push([]); y = TOP2; }
+    pages[pages.length - 1].push({b, y}); y += b.h;
+  });
+  return pages.map((items, pi) => {
+    const cv = document.createElement('canvas'); cv.width = Math.round(PW * PS); cv.height = Math.round(PH * PS);
+    const ctx = cv.getContext('2d'); ctx.setTransform(PS, 0, 0, PS, 0, 0); ctx.fillStyle = SH_C.paper; ctx.fillRect(0, 0, PW, PH);
+    const G = shG(ctx, false);
+    if (pi) { G.t(`איפה הכסף · דוח חודשי · ${mlab}`, R, PM + 14, {size: 12.5, c: SH_C.muted}); G.line(L, PM + 26, R, SH_C.line2); }
+    for (const it of items) it.b.draw(G, it.y);
+    G.line(L, PH - 50, R, SH_C.line2);
+    G.t(`עמוד ${pi + 1} מתוך ${pages.length}`, L, PH - 28, {size: 12, c: SH_C.muted, al: 'left'});
+    G.t(`איפה הכסף · ${mlab}`, R, PH - 28, {size: 12, c: SH_C.muted});
+    return cv;
+  });
+}
+// a minimal PDF: one JPEG picture per A4 page, no metadata (no author, no title, no app name inside the file)
+function shPdf(imgs) {
+  const enc = new TextEncoder(), parts = [], offs = []; let len = 0;
+  const push = x => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+  const obj = (n, ...body) => { offs[n] = len; push(`${n} 0 obj\n`); body.forEach(push); push('\nendobj\n'); };
+  const W = 595.28, H = 841.89, n = imgs.length;
+  push('%PDF-1.4\n'); push(new Uint8Array([37, 226, 227, 207, 211, 10]));
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, `<< /Type /Pages /Kids [${imgs.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] /Count ${n} >>`);
+  imgs.forEach((im, i) => {
+    const p = 3 + i * 3, cs = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+    obj(p, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${p + 2} 0 R >> >> /Contents ${p + 1} 0 R >>`);
+    obj(p + 1, `<< /Length ${cs.length} >>\nstream\n`, cs, '\nendstream');
+    obj(p + 2, `<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bytes.length} >>\nstream\n`, im.bytes, '\nendstream');
+  });
+  const total = 3 + n * 3, xref = len;
+  let s = `xref\n0 ${total}\n0000000000 65535 f \n`;
+  for (let i = 1; i < total; i++) s += `${String(offs[i]).padStart(10, '0')} 00000 n \n`;
+  push(s + `trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return parts;
+}
+const shSafe = s => String(s).replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim();
+async function shMake(O, secName) {
+  await shFonts();
+  const mlab = `${mName(O.m)} ${O.m.slice(0, 4)}`;
+  if (O.type === 'pdf') {
+    const pages = shPdfPages(shMonth(O.m), O), imgs = []; let first = null;
+    for (const cv of pages) { const b = await shBlob(cv, 'image/jpeg', 0.9); first = first || b; imgs.push({bytes: new Uint8Array(await b.arrayBuffer()), w: cv.width, h: cv.height}); cv.width = cv.height = 0; }
+    return {file: new File(shPdf(imgs), shSafe(`איפה הכסף - דוח ${mlab}.pdf`), {type: 'application/pdf'}), prev: first, info: `PDF · ${pages.length === 1 ? 'עמוד אחד' : pages.length + ' עמודים'} · A4`};
+  }
+  const sec = O.type === 'sec';
+  const cv = sec ? shRender(SH_W, G => shDrawSec(G, shSection(O.m, O.k, O.id), O), SH_SCALE) : shRender(SH_W, G => shDrawSum(G, shMonth(O.m), O), SH_SCALE);
+  const b = await shBlob(cv, 'image/png'), info = 'תמונה (PNG)'; cv.width = cv.height = 0;
+  return {file: new File([b], shSafe(sec ? `איפה הכסף - ${secName} ${mlab}.png` : `איפה הכסף - סיכום ${mlab}.png`), {type: 'image/png'}), prev: b, info};
+}
+// the phone's share menu (Quick Share, a chat…); where it isn't available, the downloads folder
+async function shSend(out, dl) {
+  if (!dl) {
+    let ok = false; try { ok = !!(navigator.share && navigator.canShare && navigator.canShare({files: [out.file]})); } catch {}
+    if (ok) { try { await navigator.share({files: [out.file]}); return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return 'cancel'; } }
+  }
+  download(out.file.name, out.file); return 'dl';
+}
+function shareSheet(src) {
+  const m = S.month, pm = addM(m, -1), pref = D.meta.sharePref || {};
+  const secObj = src.k === 'g' ? groupById(src.id) : src.k === 'c' ? catById(src.id) : null, secName = secObj ? secObj.name : '';
+  // the details (every line, descriptions) are off every time; the rest is as last time
+  const O = {type: secObj ? 'sec' : 'sum', k: src.k || '', id: src.id || '', m, detail: false, desc: false, who: pref.who !== false, income: pref.income !== false, compare: pref.compare !== false};
+  const st = {out: null, url: '', seq: 0, err: ''};
+  const types = [['sum', 'סיכום החודש'], ...(secObj ? [['sec', secName]] : []), ['pdf', 'דוח PDF']];
+  const cmpOpt = pm >= minMonth() ? [['compare', `השוואה ל${mName(pm)}`]] : [];
+  const descOpt = ['desc', 'תיאורי ההוצאות', 'מה נקנה ואיפה, כמו שנכתב בקבוצה'];
+  const optsFor = () => O.type === 'sec'
+    ? [['detail', 'פירוט תנועות', 'כל תנועה בשורה משלה'], ...(O.detail ? [descOpt] : []), ['who', 'מי הוציא'], ...cmpOpt]
+    : [['detail', O.type === 'pdf' ? 'כל התנועות' : 'ההוצאות הגדולות', O.type === 'pdf' ? 'עמודים נוספים: כל התנועות לפי קבוצה' : 'חמש ההוצאות הגדולות של החודש'],
+       ...(O.detail ? [descOpt, ['who', 'מי הוציא']] : []), ['income', 'הכנסות ויתרה'], ...cmpOpt];
+  const e = openSheet(() => `${head('שיתוף')}
+    <div class="seg shseg">${types.map(([k, n]) => `<button data-sht="${k}" class="${O.type === k ? 'on' : ''}">${esc(n)}</button>`).join('')}</div>
+    <div class="shprev">${st.url ? `<img src="${st.url}" alt="תצוגה מקדימה של הקובץ">` : `<span class="wait">${st.err ? esc(st.err) : 'מכין…'}</span>`}</div>
+    <p class="note shinfo">${st.out ? esc(st.out.info) : '&nbsp;'}</p>
+    <div class="gname">מה יופיע בקובץ</div>
+    <div class="card shopts">${optsFor().map(([k, n, sub]) => `<button class="shopt" role="switch" aria-checked="${O[k] ? 'true' : 'false'}" data-sho="${k}"><span>${esc(n)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><span class="sw"><i></i></span></button>`).join('')}</div>
+    <p class="note">🔒 הקובץ נוצר כאן בטלפון, בלי אינטרנט, ולא נשמר באפליקציה. נכנס אליו רק מה שרואים בתצוגה המקדימה. הכי סגור: Quick Share.</p>
+    <div class="shbtns"><button class="primary" id="sh-go" ${st.out ? '' : 'disabled'}>שיתוף</button><button class="ghost" id="sh-dl" ${st.out ? '' : 'disabled'}>שמירה בטלפון</button></div>`, {
+    mount(sh) {
+      sh.addEventListener('click', async ev => {
+        const b = ev.target.closest('button'); if (!b) return;
+        if (b.dataset.sht) { if (O.type !== b.dataset.sht) { O.type = b.dataset.sht; make(); } return; }
+        if (b.dataset.sho) {
+          const k = b.dataset.sho; O[k] = !O[k]; if (k === 'detail' && !O.detail) O.desc = false;
+          if (k === 'who' || k === 'income' || k === 'compare') { D.meta.sharePref = {...(D.meta.sharePref || {}), [k]: O[k]}; save(false, {noUndo: true}); }
+          make(); return;
+        }
+        if ((b.id === 'sh-go' || b.id === 'sh-dl') && st.out) {
+          const r = await shSend(st.out, b.id === 'sh-dl');
+          if (r === 'shared') { closeSheet(e); toast('נשלח'); }
+          else if (r === 'dl') toast('הקובץ נשמר בתיקיית ההורדות – אחרי השליחה כדאי למחוק אותו משם', 4500);
+        }
+      });
+    },
+    onClose() { st.seq++; if (st.url) URL.revokeObjectURL(st.url); st.url = ''; st.out = null; }
+  });
+  async function make() {
+    const my = ++st.seq; st.out = null; st.err = ''; if (st.url) { URL.revokeObjectURL(st.url); st.url = ''; } e.paint();
+    try { const r = await shMake(O, secName); if (my !== st.seq) return; st.out = r; st.url = URL.createObjectURL(r.prev); }
+    catch (er) { if (my !== st.seq) return; st.err = 'לא הצלחתי ליצור את הקובץ'; }
+    e.paint();
+  }
+  make();
+}
+// a window's title with a share button next to the close button (groups and sections)
+const headShare = (t, k, id) => `<div class="sh-head"><h3>${t}</h3><div class="sh-acts"><button class="x-btn" data-act="share" data-k="${k}" data-id="${esc(id)}" aria-label="שיתוף או ייצוא">${I.share}</button><button class="x-btn" data-act="close" aria-label="סגירה">✕</button></div></div>`;
+
 /* =============== events =============== */
 const ACT = {
   view: el => {
@@ -2116,6 +2555,7 @@ const ACT = {
   settings: () => settingsSheet(),
   income: () => incomeSheet(),
   incdet: () => incDetailSheet(),
+  share: el => shareSheet(el.dataset.k ? {k: el.dataset.k, id: el.dataset.id} : {}),
   baldet: () => balSheet(),
   cats: () => catsSheet(),
   budgets: () => incomeSheet(),
@@ -2208,7 +2648,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.12';
+const APP_VERSION = '3.13';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
