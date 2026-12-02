@@ -7,7 +7,4 @@
   if (!BG[t]) t = 'today';
   if (t !== 'today') document.documentElement.setAttribute('data-theme', t);
   var m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute('content', BG[t]);
-  var ic = t === 'today' ? 'icon-192.png' : 'icon-' + t + '-192.png';
-  var ls = document.querySelectorAll('link[rel="icon"],link[rel="apple-touch-icon"]');
-  for (var i = 0; i < ls.length; i++) ls[i].setAttribute('href', ic);
 })();

@@ -192,16 +192,11 @@ const THEMES = {
   garden: {name: 'גינה קטנה', desc: 'עגול ורך, לבנדר וליים', bg: '#F7F5FF', sw: ['#F7F5FF', '#DCD3FA', '#E3F5B4', '#3B2E5A']},
 };
 function curTheme() { try { const t = localStorage.getItem(THEME_KEY); return THEMES[t] ? t : 'today'; } catch { return 'today'; } }
-const themeIcon = (size, t = curTheme()) => t === 'today' ? `icon-${size}.png` : `icon-${t}-${size}.png`;
 function applyTheme(t) {
   if (!THEMES[t]) t = 'today';
   const h = document.documentElement;
   if (t === 'today') delete h.dataset.theme; else h.dataset.theme = t;
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = THEMES[t].bg;
-  document.querySelectorAll('link[rel="icon"],link[rel="apple-touch-icon"]').forEach(l => l.setAttribute('href', themeIcon(192, t)));
-  document.querySelectorAll('img.lock-ic').forEach(i => i.src = themeIcon(192, t));
-  // the phone's own icon and opening screen: the service worker reads this one word when the phone asks for the manifest
-  try { caches.open('kesef-prefs').then(c => c.put('./theme', new Response(t))).catch(() => {}); } catch {}
 }
 applyTheme(curTheme());
 
@@ -2725,7 +2720,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.16';
+const APP_VERSION = '3.17';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
@@ -2817,7 +2812,7 @@ function pinScreen(o) {
   const el = document.createElement('div'); el.className = 'lock'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
   let pin = '', busy = false;
   const paint = err => { el.innerHTML = `<div class="lock-in">
-      <img src="${themeIcon(192)}" alt="" class="lock-ic">
+      <img src="icon-192.png" alt="" class="lock-ic">
       <h2>${o.title}</h2><p class="note">${err ? `<span class="red">${esc(err)}</span>` : (o.sub || '')}</p>
       <div class="pdots ${err ? 'shake' : ''}" aria-label="${pin.length} מתוך 4 ספרות">${[0, 1, 2, 3].map(i => `<i class="${i < pin.length ? 'on' : ''}"></i>`).join('')}</div>
       <div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-k="${n}">${n}</button>`).join('')}
