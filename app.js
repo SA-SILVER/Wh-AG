@@ -183,6 +183,23 @@ function migrate6() {
 }
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
 
+// ---- designs: chosen in settings, kept only on this phone (no data in it) ----
+const THEME_KEY = 'kesef-theme';
+const THEMES = {
+  today: {name: 'של היום', desc: 'העיצוב הרגיל', bg: '#FFFCF8', sw: ['#FFFCF8', '#E3F5B4', '#FBE7A6', '#C2563F']},
+  grid: {name: 'מחברת משבצות', desc: 'דף משבצות תכלת, מרקר במקום הפס', bg: '#FFFFFF', sw: ['#E4EFFA', '#CDEBDD', '#FBD9C9', '#2F4A7A']},
+  card: {name: 'גלויה', desc: 'מספרים באות מודפסת, צבעים רכים', bg: '#FFF9F2', sw: ['#FFF9F2', '#DCEADB', '#F9DDE3', '#B5573D']},
+  garden: {name: 'גינה קטנה', desc: 'עגול ורך, לבנדר וליים', bg: '#F7F5FF', sw: ['#F7F5FF', '#DCD3FA', '#E3F5B4', '#3B2E5A']},
+};
+function curTheme() { try { const t = localStorage.getItem(THEME_KEY); return THEMES[t] ? t : 'today'; } catch { return 'today'; } }
+function applyTheme(t) {
+  if (!THEMES[t]) t = 'today';
+  const h = document.documentElement;
+  if (t === 'today') delete h.dataset.theme; else h.dataset.theme = t;
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = THEMES[t].bg;
+}
+applyTheme(curTheme());
+
 /* =============== model =============== */
 const cats = () => D.cfg.cats;
 const catById = id => cats().find(c => c.id === id);
@@ -787,8 +804,8 @@ function viewHome() {
     ${staleBanner(cur)}
     ${pAll && !d.closed ? `<button class="banner" data-act="view" data-v="review" data-rv="todo"><span>${d.md.pend ? `${d.md.pend === 1 ? 'שורה אחת' : d.md.pend + ' שורות'} ב${mName(S.month)}${pAll > d.md.pend ? ` (${pAll} בסך הכל)` : ''}` : `${pAll === 1 ? 'שורה אחת' : pAll + ' שורות'} מחודשים אחרים`} עוד בלי סעיף, ולא נספרות</span><b>לסדר ←</b></button>` : ''}
     <div class="stat kpi k2">
-      <div class="inc" data-act="incdet"><span>הכנסות</span><b>${fmt(d.incExp, 0)} <small>₪</small></b>${d.incExp ? `<i class="mbar g"><i style="width:${Math.min(100, Math.max(0, d.incIn / d.incExp * 100))}%"></i></i>` : ''}<span class="sub">${d.incIn < d.incExp ? `נכנס ${fmt(d.incIn, 0)}` : d.incExp ? 'הכל נכנס' : '—'}</span></div>
-      <div class="exp" data-act="view" data-v="data"><span>הוצאות</span><b>${fmt(expV, 0)} <small>₪</small></b>${d.incExp ? `<i class="mbar"><i style="width:${Math.min(100, Math.max(0, expV / d.incExp * 100))}%"></i></i>` : ''}<span class="sub">${d.incExp ? `${Math.round(expV / d.incExp * 100)}% מההכנסות` : 'כולל הקבועות'}</span></div>
+      <div class="inc" data-act="incdet"><span>הכנסות</span><b style="--p:${d.incExp ? Math.min(100, Math.max(0, d.incIn / d.incExp * 100)) : 0}%">${fmt(d.incExp, 0)} <small>₪</small></b>${d.incExp ? `<i class="mbar g"><i style="width:${Math.min(100, Math.max(0, d.incIn / d.incExp * 100))}%"></i></i>` : ''}<span class="sub">${d.incIn < d.incExp ? `נכנס ${fmt(d.incIn, 0)}` : d.incExp ? 'הכל נכנס' : '—'}</span></div>
+      <div class="exp" data-act="view" data-v="data"><span>הוצאות</span><b style="--p:${d.incExp ? Math.min(100, Math.max(0, expV / d.incExp * 100)) : 0}%">${fmt(expV, 0)} <small>₪</small></b>${d.incExp ? `<i class="mbar"><i style="width:${Math.min(100, Math.max(0, expV / d.incExp * 100))}%"></i></i>` : ''}<span class="sub">${d.incExp ? `${Math.round(expV / d.incExp * 100)}% מההכנסות` : 'כולל הקבועות'}</span></div>
       <div class="bal" data-act="baldet"><span>${past ? (d.bal >= 0 ? 'עודף' : 'חוסר') : (d.bal >= 0 ? 'יתרה צפויה' : 'חוסר צפוי')}</span><b class="${d.bal < 0 ? 'red' : 'green'}">${fmt(Math.abs(d.bal), 0)}</b><span class="sub">${!d.incExp ? 'אין הכנסות מוגדרות' : !past && d.upc ? 'כולל הקבועות שצפויות לרדת' : 'הכנסות פחות הוצאות'}</span>${d.closed ? '' : monthLeft(S.month)}</div>
       <div class="fx" data-act="view" data-v="review" data-rv="fixed"><span>מתוכן קבועות</span><b>${fmt(fxSoFar, 0)}</b><span class="sub">${cur && d.upc ? `עוד צפוי לרדת: ${fmt(d.upc, 0)}` : 'משכנתא, הו"ק וכד\''}</span></div>
     </div>
@@ -1542,6 +1559,10 @@ function settingsSheet() {
       <button data-act="importset">הגדרות ייבוא <span>›</span></button>
       <button data-act="guide">איך כותבים בקבוצה <span>›</span></button>
     </div>
+    <div class="gname">תצוגה</div>
+    <div class="actlist">
+      <button data-act="themes">עיצוב <span class="v">${THEMES[curTheme()].name}</span></button>
+    </div>
     <div class="gname">אבטחה וגיבוי</div>
     <div class="actlist">
       <button data-act="backup">גיבוי ${bk}</button>
@@ -1555,6 +1576,17 @@ function settingsSheet() {
       <button data-act="wipe" class="danger">מחיקת כל הנתונים מהטלפון <span>🗑</span></button>
     </div>
     <p class="note">הכל נשמר רק בדפדפן בטלפון הזה. ניקוי נתוני הדפדפן מוחק אותו – לכן כדאי לגבות אחרי שינויים בתקציבים, בקבועות או בתיקונים. את ההוצאות עצמן תמיד אפשר לייבא שוב מהצ'אט.</p>`);
+}
+function themeSheet() {
+  openSheet(() => {
+    const cur = curTheme();
+    return `${head('עיצוב')}
+    <p class="note" style="margin-top:0">אפשר להחליף בכל רגע ולחזור לעיצוב של היום. הבחירה נשמרת רק בטלפון הזה, ולא משנה שום נתון.</p>
+    <div class="thlist">${Object.entries(THEMES).map(([k, t]) => `<button class="thopt${k === cur ? ' on' : ''}" data-act="settheme" data-t="${k}" aria-pressed="${k === cur}">
+      <span class="thsw">${t.sw.map(c => `<i style="background:${c}"></i>`).join('')}</span>
+      <span class="thtx"><b>${t.name}</b><small>${t.desc}</small></span>
+      <span class="thck">${k === cur ? '✓' : ''}</span></button>`).join('')}</div>`;
+  });
 }
 function importSettings() {
   const senders = [...new Set([...(D.meta.senders || []), ...Object.keys(D.cfg.senders || {})])];
@@ -2553,6 +2585,13 @@ const ACT = {
   stale: () => staleSheet(),
   'stale-ok': () => { S.dismissed.add('stale'); closeSheet(); render(); },
   settings: () => settingsSheet(),
+  themes: () => themeSheet(),
+  settheme: el => {
+    const t = THEMES[el.dataset.t] ? el.dataset.t : 'today';
+    try { localStorage.setItem(THEME_KEY, t); } catch {}
+    applyTheme(t); render(); stack.forEach(e => e.paint && e.paint());
+    toast('העיצוב הוחלף ל' + THEMES[t].name);
+  },
   income: () => incomeSheet(),
   incdet: () => incDetailSheet(),
   share: el => shareSheet(el.dataset.k ? {k: el.dataset.k, id: el.dataset.id} : {}),
@@ -2648,7 +2687,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.13';
+const APP_VERSION = '3.14';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
