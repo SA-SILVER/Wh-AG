@@ -3,7 +3,7 @@
 // 2. Receives chats shared from WhatsApp. The shared file is handled here, inside the phone,
 //    and handed to the app; it is never sent anywhere.
 // 3. A new version is downloaded in the background but only takes over when the user taps "update".
-const VERSION = 'kesef-3.15';
+const VERSION = 'kesef-3.16';
 const FILES = ['./', './index.html', './app.js', './styles.css', './fonts.css', './themes.css', './theme-boot.js', './lib/xlsx.full.min.js', './changelog.json', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   './icon-grid-192.png', './icon-grid-512.png', './icon-card-192.png', './icon-card-512.png', './icon-garden-192.png', './icon-garden-512.png'];
 

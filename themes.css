@@ -114,3 +114,9 @@ html[data-theme=grid] .lock-ic,html[data-theme=card] .lock-ic,html[data-theme=ga
 html[data-theme=card] .keys button{box-shadow:none;border:1px solid #E6D6C4;background:#FFFFFF}
 html[data-theme=grid] .keys button{box-shadow:0 0 0 1px #DCE8F5;background:#FFFFFF}
 html[data-theme] .keys button{color:var(--ink)}
+/* "גינה קטנה": the flower that grows with the month's surplus */
+.gardencard{display:flex;align-items:center;gap:14px;width:100%;margin:14px 0 4px;padding:12px 16px;background:#FFFFFF;border-radius:26px;box-shadow:0 3px 0 #E4DEF6;text-align:right;color:#3B2E5A}
+.gardencard svg{flex:none}
+.gardencard span{display:flex;flex-direction:column;gap:3px}
+.gardencard b{font-family:'Kesef Round',sans-serif;font-size:18px}
+.gardencard small{font-size:14px;line-height:1.4;color:#6A6590}

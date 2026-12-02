@@ -814,6 +814,7 @@ function viewHome() {
       <div class="bal" data-act="baldet"><span>${past ? (d.bal >= 0 ? 'עודף' : 'חוסר') : (d.bal >= 0 ? 'יתרה צפויה' : 'חוסר צפוי')}</span><b class="${d.bal < 0 ? 'red' : 'green'}">${fmt(Math.abs(d.bal), 0)}</b><span class="sub">${!d.incExp ? 'אין הכנסות מוגדרות' : !past && d.upc ? 'כולל הקבועות שצפויות לרדת' : 'הכנסות פחות הוצאות'}</span>${d.closed ? '' : monthLeft(S.month)}</div>
       <div class="fx" data-act="view" data-v="review" data-rv="fixed"><span>מתוכן קבועות</span><b>${fmt(fxSoFar, 0)}</b><span class="sub">${cur && d.upc ? `עוד צפוי לרדת: ${fmt(d.upc, 0)}` : 'משכנתא, הו"ק וכד\''}</span></div>
     </div>
+    ${curTheme() === 'garden' ? gardenCard(d, prev, past) : ''}
     ${ti ? `<div class="panel">${ti}</div>` : ''}
     <div class="sec-title"><h2>לאן <span class="script blue">הלך</span> הכסף?</h2><div class="chip">${pTot ? (cur ? `עד ${today} ב${mName(pm)}: ${ils(pTot, 0)}` : `${mName(pm)}: ${ils(pTot, 0)}`) : ''}</div></div>
     <div class="card" style="padding:6px 14px">${groups.length ? groups.map(g => { const v = d.byGroup[g.id], pv = pBy[g.id] || 0, df = v - pv;
@@ -1581,6 +1582,26 @@ function settingsSheet() {
       <button data-act="wipe" class="danger">מחיקת כל הנתונים מהטלפון <span>🗑</span></button>
     </div>
     <p class="note">הכל נשמר רק בדפדפן בטלפון הזה. ניקוי נתוני הדפדפן מוחק אותו – לכן כדאי לגבות אחרי שינויים בתקציבים, בקבועות או בתיקונים. את ההוצאות עצמן תמיד אפשר לייבא שוב מהצ'אט.</p>`);
+}
+// "גינה קטנה": a flower that grows with what is left of the month's income (only in that design)
+function gardenStage(d) { if (!d.incExp || d.bal <= 0) return 0; const r = d.bal / d.incExp; return r < .1 ? 1 : r < .25 ? 2 : 3; }
+function gardenSvg(st) {
+  const ink = '#3B2E5A', leaf = '#D7EFA0', pet = '#FFC9B8', mid = '#FBEFC0';
+  const stem = st === 0 ? 'M42 74 V58' : st === 1 ? 'M42 74 V46' : 'M42 74 V34';
+  const lf1 = `<path d="M42 ${st === 1 ? 62 : 58} C30 ${st === 1 ? 62 : 58} 25 ${st === 1 ? 53 : 49} 25 ${st === 1 ? 47 : 43} C35 ${st === 1 ? 47 : 43} 42 ${st === 1 ? 53 : 49} 42 ${st === 1 ? 62 : 58}" fill="${leaf}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>`;
+  const lf2 = `<path d="M42 50 C54 50 59 41 59 35 C49 35 42 41 42 50" fill="${leaf}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>`;
+  const seed = `<path d="M42 58 C36 56 34 51 35 47 C40 48 43 52 42 58" fill="${leaf}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>`;
+  const bud = `<ellipse cx="42" cy="28" rx="6" ry="8" fill="${pet}" stroke="${ink}" stroke-width="1.8"/>`;
+  const flower = [[42, 18], [31, 24], [53, 24], [35, 34], [49, 34]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="7" fill="${pet}"/>`).join('') + `<circle cx="42" cy="26" r="7" fill="${mid}" stroke="${ink}" stroke-width="1.6"/>`;
+  return `<svg width="84" height="84" viewBox="0 0 84 84" aria-hidden="true"><ellipse cx="42" cy="74" rx="26" ry="6" fill="#E9E4FA"/>
+    <path d="${stem}" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" fill="none"/>${st === 0 ? seed : lf1}${st >= 2 ? lf2 : ''}${st === 2 ? bud : ''}${st === 3 ? flower : ''}</svg>`;
+}
+function gardenCard(d, prev, past) {
+  const st = gardenStage(d), pct = d.incExp ? Math.round(d.bal / d.incExp * 100) : 0;
+  const head = ['הגינה מחכה לעודף', 'נבט קטן', 'הגינה גדלה', 'הגינה פורחת'][st];
+  const more = st === 0 ? (d.incExp ? 'כשיישאר עודף מההכנסות – יצמח כאן נבט' : 'כשיוגדרו הכנסות צפויות – יצמח כאן נבט')
+    : `${past ? 'נשאר' : 'צפוי להישאר'} ${pct}% מההכנסות` + (prev && prev.incExp && prev.bal > 0 ? (d.bal > prev.bal ? ' · יותר מהחודש שעבר' : d.bal < prev.bal ? ' · פחות מהחודש שעבר' : '') : '');
+  return `<button class="gardencard" data-act="baldet" aria-label="${head}: ${more}">${gardenSvg(st)}<span><b>${head}</b><small>${more}</small></span></button>`;
 }
 function themeSheet() {
   openSheet(() => {
@@ -2704,7 +2725,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.15';
+const APP_VERSION = '3.16';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
