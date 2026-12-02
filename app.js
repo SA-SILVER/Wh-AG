@@ -55,7 +55,7 @@ const I = {
   hour: '<svg width="34" height="34" viewBox="0 0 24 24"><path fill="#C9B3EA" d="M3 3h18c0 4-4 6.5-6.5 9C17 14.5 21 17 21 21H3c0-4 4-6.5 6.5-9C7 9.5 3 7 3 3z"/></svg>',
   ast: '<svg width="34" height="34" viewBox="0 0 24 24" fill="#8FB6E3">' + [0,30,60,90,120,150].map(a => `<rect x="10.4" y="1" width="3.2" height="22" rx="1.6" transform="rotate(${a} 12 12)"/>`).join('') + '</svg>',
   moon: '<svg width="13" height="13" viewBox="0 0 24 24"><path fill="#F5C518" d="M20 15A9 9 0 019 4a9 9 0 1011 11z"/></svg>',
-  flower: '<svg width="180" height="180" viewBox="0 0 100 100">' + [0,40,80,120,160,200,240,280,320].map(a => `<ellipse cx="50" cy="22" rx="11" ry="22" fill="#FBE9E1" transform="rotate(${a} 50 50)"/>`).join('') + '<circle cx="50" cy="50" r="12" fill="#FBE9E1"/><path d="M44 50l4 4 8-9" stroke="#1B1E3A" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg>',
+  flower: '<svg width="180" height="180" viewBox="0 0 100 100">' + [0,40,80,120,160,200,240,280,320].map(a => `<ellipse cx="50" cy="22" rx="11" ry="22" style="fill:var(--flower,#FBE9E1)" transform="rotate(${a} 50 50)"/>`).join('') + '<circle cx="50" cy="50" r="12" style="fill:var(--flower,#FBE9E1)"/><path d="M44 50l4 4 8-9" style="stroke:var(--ink,#1B1E3A)" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg>',
 };
 const SRC_ICON = {chat: '💬', fixed: '🔁', manual: '✍️', income: '💰'};
 const G_BG = ['#E3F5EF', '#EEEAFD', '#FFEDE3', '#FDEAF1', '#E4F0FB', '#FFF3D6', '#EAF4E0', '#F1EFF4'];
@@ -192,11 +192,16 @@ const THEMES = {
   garden: {name: 'גינה קטנה', desc: 'עגול ורך, לבנדר וליים', bg: '#F7F5FF', sw: ['#F7F5FF', '#DCD3FA', '#E3F5B4', '#3B2E5A']},
 };
 function curTheme() { try { const t = localStorage.getItem(THEME_KEY); return THEMES[t] ? t : 'today'; } catch { return 'today'; } }
+const themeIcon = (size, t = curTheme()) => t === 'today' ? `icon-${size}.png` : `icon-${t}-${size}.png`;
 function applyTheme(t) {
   if (!THEMES[t]) t = 'today';
   const h = document.documentElement;
   if (t === 'today') delete h.dataset.theme; else h.dataset.theme = t;
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = THEMES[t].bg;
+  document.querySelectorAll('link[rel="icon"],link[rel="apple-touch-icon"]').forEach(l => l.setAttribute('href', themeIcon(192, t)));
+  document.querySelectorAll('img.lock-ic').forEach(i => i.src = themeIcon(192, t));
+  // the phone's own icon and opening screen: the service worker reads this one word when the phone asks for the manifest
+  try { caches.open('kesef-prefs').then(c => c.put('./theme', new Response(t))).catch(() => {}); } catch {}
 }
 applyTheme(curTheme());
 
@@ -2084,11 +2089,23 @@ async function doExport(from, to, inclOpen) {
    What goes into the file is chosen on the "שיתוף" screen, and the preview there is the file itself. */
 I.share = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v6a2 2 0 002 2h10a2 2 0 002-2v-6"/></svg>';
 const SH_C = {bg: '#FFFCF8', paper: '#FFFFFF', ink: '#22243F', muted: '#5A5C78', line: '#F1EFF4', line2: '#E6E2EC', prim: '#2B2340', big: '#9C4A33', acc: '#C2563F', chip: '#F1EFF4', green: '#23805A', red: '#D93D5E'};
-const SH_F = "'Varela Round', system-ui, sans-serif", SH_A = "'Amatic SC', cursive";
+const SH_F = "'Varela Round', system-ui, sans-serif";
+let SH_A = "'Amatic SC', cursive", SH_AS = 1.75;               // the handwritten word, and how much bigger it is drawn
+const SH_BASE = {...SH_C};
+const SH_THEMES = {
+  grid: {c: {bg: '#FFFFFF', ink: '#2B2F3A', muted: '#5F6675', line: '#EEF3F9', line2: '#DCE8F5', prim: '#2F4A7A', acc: '#2F4A7A', chip: '#EEF3F9'}},
+  card: {c: {bg: '#FFF9F2', ink: '#1F2433', muted: '#5F5868', line: '#EFE3D5', line2: '#E6D6C4', prim: '#1F2433', big: '#B5573D', acc: '#B5573D', chip: '#F6ECE2'}, a: "'Kesef Serif', serif", as: 1.05},
+  garden: {c: {bg: '#F7F5FF', ink: '#3B2E5A', muted: '#6A6590', line: '#EEEAFB', line2: '#E4DEF6', prim: '#3B2E5A', big: '#C2573F', acc: '#7A5CC8', chip: '#EEE9FB'}, a: "'Kesef Round', sans-serif", as: 1.05},
+};
+function shTheme() {
+  const th = SH_THEMES[curTheme()] || {};
+  Object.assign(SH_C, SH_BASE, th.c || {});
+  SH_A = th.a || "'Amatic SC', cursive"; SH_AS = th.as || 1.75;
+}
 const SH_W = 420, SH_SCALE = 1080 / 420;                       // pictures: 1080 px wide
 const PW = 794, PH = 1123, PM = 56, PS = 1240 / 794;          // PDF pages: A4, 1240×1754 px
 const SH_WHO = ['#F0A38C', '#9FC5EC', '#C9B3EA', '#B5DB94', '#F2D27A', '#F4A9C6'];
-async function shFonts() { try { await Promise.all([document.fonts.load(`16px ${SH_F}`, 'אבג 0123 ₪'), document.fonts.load(`700 16px ${SH_A}`, 'אבג 0123')]); } catch {} }
+async function shFonts() { shTheme(); try { await Promise.all([document.fonts.load(`16px ${SH_F}`, 'אבג 0123 ₪'), document.fonts.load(`700 16px ${SH_A}`, 'אבג 0123')]); } catch {} }
 
 // a small drawing kit; in a "dry" run it only measures, so the height of a picture is known before it is drawn
 function shG(ctx, dry) {
@@ -2171,7 +2188,7 @@ function shChip(G, s, x, y, al) {
 // "<prefix><handwritten word><suffix>", read from the right; the prefix is shortened if it is too long
 function shTitle(G, y, prefix, word, suffix, right, size) {
   size = size || 26; right = right || SH_W - 30;
-  const wo = {f: SH_A, w: 700, size: size * 1.75}, so = {size, c: SH_C.prim};
+  const wo = {f: SH_A, w: 700, size: size * SH_AS}, so = {size, c: SH_C.prim};
   const ww = G.w(word, wo), sw = suffix ? G.w(suffix, so) : 0;
   if (prefix) { const tail = / ב$/.test(prefix) ? ' ב' : ''; prefix = G.fit(prefix.slice(0, prefix.length - tail.length), Math.max(60, right - 30 - ww - sw - 10 - G.w(tail, so)), so) + tail; }
   let x = right; const base = y + size * 1.55;
@@ -2687,7 +2704,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.14';
+const APP_VERSION = '3.15';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
@@ -2779,7 +2796,7 @@ function pinScreen(o) {
   const el = document.createElement('div'); el.className = 'lock'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
   let pin = '', busy = false;
   const paint = err => { el.innerHTML = `<div class="lock-in">
-      <img src="icon-192.png" alt="" class="lock-ic">
+      <img src="${themeIcon(192)}" alt="" class="lock-ic">
       <h2>${o.title}</h2><p class="note">${err ? `<span class="red">${esc(err)}</span>` : (o.sub || '')}</p>
       <div class="pdots ${err ? 'shake' : ''}" aria-label="${pin.length} מתוך 4 ספרות">${[0, 1, 2, 3].map(i => `<i class="${i < pin.length ? 'on' : ''}"></i>`).join('')}</div>
       <div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-k="${n}">${n}</button>`).join('')}
