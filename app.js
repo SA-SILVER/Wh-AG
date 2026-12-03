@@ -2669,6 +2669,51 @@ document.addEventListener('change', ev => { const k = ev.target.dataset && ev.ta
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && stack.length) closeSheet(); });
 document.addEventListener('input', ev => { const k = ev.target.dataset && ev.target.dataset.lw; if (k != null) { S.lw = S.lw || {}; S.lw[k] = ev.target.value; } });
 document.addEventListener('change', ev => { const k = ev.target.dataset && ev.target.dataset.learn; if (k != null) { S.noLearn = S.noLearn || new Set(); ev.target.checked ? S.noLearn.delete(k) : S.noLearn.add(k); } });
+/* ---- 3.18: emoji used as icons are shown as line icons in the text colour, so they match every design ----
+   Only the emoji below are swapped; everything else, including emoji people write in the group, stays as is.
+   Text around them is escaped before it goes back into the page. */
+const EI = (() => {
+  const p = d => `<svg class="ei" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  return {
+    '🔒': p('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
+    '💬': p('<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>'),
+    '🔁': p('<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>'),
+    '🗑': p('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>'),
+    '💡': p('<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>'),
+    '📝': p('<path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M8 13h4M8 17h8"/><path d="M18.5 2.5a1.5 1.5 0 0 1 2.1 2.1L14 11l-3 1 1-3z"/>'),
+    '⚙': p('<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>'),
+    '💰': p('<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/>'),
+    '🆕': p('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17v4M17 19h4"/>'),
+    '💾': p('<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>'),
+    '💳': p('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/>'),
+    '🏦': p('<path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/>'),
+    '📗': p('<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 9.5h16M10 9.5V20M13 13.2h4M13 16.6h4"/>'),
+    '✂': p('<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1L20 20M8.1 15.9L20 4"/>'),
+    '⚠': p('<path d="M12 3L2 20h20z"/><path d="M12 10v4M12 17h.01"/>'),
+    '✍': p('<path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M14 20h6"/>')
+  };
+})();
+const EI_RE = new RegExp('(' + Object.keys(EI).join('|') + ')️?', 'u');
+const EI_SPLIT = new RegExp('(' + Object.keys(EI).join('|') + ')️?', 'gu');
+function eiText(t) {
+  const host = t.parentElement;
+  if (!host || !EI_RE.test(t.data) || host.closest('option,select,textarea,title,svg,script,style,[contenteditable]')) return;
+  const tpl = document.createElement('template');
+  tpl.innerHTML = t.data.split(EI_SPLIT).map(x => EI[x] || esc(x)).join('');
+  t.replaceWith(tpl.content);
+}
+function eiSwap(n) {
+  if (!n) return;
+  if (n.nodeType === 3) return eiText(n);
+  if (n.nodeType !== 1 || n.closest('svg')) return;
+  const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT), list = [];
+  while (w.nextNode()) if (EI_RE.test(w.currentNode.data)) list.push(w.currentNode);
+  list.forEach(eiText);
+}
+new MutationObserver(ms => { for (const m of ms) { if (m.type === 'characterData') eiText(m.target); else m.addedNodes.forEach(eiSwap); } })
+  .observe(document.body, {childList: true, subtree: true, characterData: true});
+eiSwap(document.body);
+
 // the screen always fits the phone: no pinch zoom, no double-tap zoom, no sideways drag (iOS ignores the viewport tag)
 document.addEventListener('gesturestart', ev => ev.preventDefault(), {passive: false});
 document.addEventListener('touchmove', ev => { if (ev.touches.length > 1) ev.preventDefault(); }, {passive: false});
@@ -2720,7 +2765,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.17';
+const APP_VERSION = '3.18';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');

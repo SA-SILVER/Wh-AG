@@ -57,7 +57,7 @@ html[data-theme=card] .label{font-family:'Kesef Serif',serif;font-size:19px;colo
 html[data-theme=card] .stat.kpi b,html[data-theme=card] .txline .a,html[data-theme=card] .cc .big,html[data-theme=card] .fl-row .num,html[data-theme=card] .grouphead,html[data-theme=card] .sheet h3{font-family:'Kesef Serif Black',serif}
 html[data-theme=card] .stat.kpi.k2 div.inc{background:#DCEADB;border-color:#DCEADB}
 html[data-theme=card] .stat.kpi.k2 div.exp{background:#F9DDE3;border-color:#F9DDE3}
-html[data-theme=card] .stat.kpi.k2 div.exp b{color:#B5573D}
+html[data-theme=card] .stat.kpi.k2 div.exp b{color:#9E4A33}
 html[data-theme=card] .stat.kpi.k2 div.bal{border-color:#C9DCC8}
 html[data-theme=card] .stat.kpi.k2 div.fx{border-color:#EFC7D0}
 html[data-theme=card] .stat.kpi.k2 .mbar{background:rgba(255,255,255,.75);height:4px}
@@ -88,7 +88,7 @@ html[data-theme=garden] .stat.kpi.k2 div.inc{box-shadow:0 3px 0 #CDEB8F}
 html[data-theme=garden] .stat.kpi.k2 div.exp{box-shadow:0 3px 0 #FFC2B0}
 html[data-theme=garden] .stat.kpi.k2 div.bal{background:#EAF7C8;box-shadow:none}
 html[data-theme=garden] .stat.kpi.k2 div.fx{background:#E6DFFB;box-shadow:none}
-html[data-theme=garden] .stat.kpi.k2 div.exp b{color:#C2573F}
+html[data-theme=garden] .stat.kpi.k2 div.exp b{color:#B8503A}
 html[data-theme=garden] .stat.kpi.k2 .mbar{background:#F1EEFB;height:7px}
 html[data-theme=garden] .stat.kpi.k2 .mbar i{background:#FF9F87}
 html[data-theme=garden] .stat.kpi.k2 .mbar.g{background:#F1EEFB}
@@ -120,3 +120,5 @@ html[data-theme] .keys button{color:var(--ink)}
 .gardencard span{display:flex;flex-direction:column;gap:3px}
 .gardencard b{font-family:'Kesef Round',sans-serif;font-size:18px}
 .gardencard small{font-size:14px;line-height:1.4;color:#6A6590}
+/* 3.18: ניגודיות – טקסט משני בכרטיס הקבועות בגינה קטנה */
+html[data-theme=garden] .stat.kpi div.fx span{color:#5E5985}
