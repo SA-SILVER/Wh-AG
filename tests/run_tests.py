@@ -4,6 +4,7 @@ Needs: pip install playwright && playwright install chromium
 """
 import functools, http.server, json, pathlib, sys, threading, socketserver
 from playwright.sync_api import sync_playwright
+from insights_demo import INS_DEMO
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FAILS, PASSES = [], []
@@ -573,7 +574,7 @@ def main():
         check('back to the normal design', ev("!document.documentElement.dataset.theme && localStorage.getItem('kesef-theme') === 'today'"))
         ev("stack.slice().forEach(e => closeSheet(e))")
         print('screens render without errors')
-        for v in ['home', 'data', 'review']:
+        for v in ['home', 'data', 'insights', 'review']:
             ev(f"ACT.view({{dataset: {{v: '{v}'}}}})")
         for m in ['2026-09', '2026-10', '2026-11']:
             ev(f"S.month = '{m}'; render()")
@@ -594,6 +595,79 @@ def main():
         check('no amounts came back (no lines, no expected income)', r['chat'] == 0 and not r['money'], r)
         check('the kept copy is removed after use', not r['keepLeft'], r)
         ev(SETUP)
+
+        print('insights')
+        ctx4 = b.new_context(viewport={'width': 360, 'height': 780}, has_touch=True); p4 = ctx4.new_page(); e4 = []
+        p4.on('pageerror', lambda e: e4.append(str(e))); p4.on('console', lambda m: e4.append(m.text) if m.type == 'error' else None)
+        p4.clock.set_fixed_time('2026-12-22T12:00:00'); p4.goto(url); wait_js(p4, 'typeof render === "function" && document.querySelector("#app").innerHTML.length > 0')
+        e = p4.evaluate; e(INS_DEMO)
+        shut = lambda: (e("stack.slice().forEach(x => closeSheet(x))"), p4.wait_for_timeout(250))
+        top = lambda: p4.locator('.sheet').last.inner_text()
+        p4.click('nav [data-v=insights]'); p4.wait_for_timeout(100); t = p4.locator('#app').inner_text()
+        check('order: saving first, then the end of the month together with what changed', 0 < t.find('לחסוך') < t.find('איך נסיים') < t.find('עוד תובנות'), t[:200])
+        check('no sideways drag and the four tabs fit 360', e("document.documentElement.scrollWidth <= 360 && document.querySelector('nav.bottom').getBoundingClientRect().left >= 0 && document.querySelector('nav.bottom').getBoundingClientRect().right <= 360"))
+        r = e("insClosed().map(m => { const M = insMonth(m); return Math.abs(M.fixed + M.vari + M.odd - dash(m).total) < .01 && Math.abs(Object.values(M.cat).reduce((a, b) => a + b, 0) - M.vari) < .01; })")
+        check('the parts of every closed month add up to the total on the home screen', r == [True] * 3, r)
+        r = e("(() => { const L = insLines('2026-11'); return {n: L.filter(t => t.fid).length, ins: L.find(t => t.desc.includes('ביטוח חיים')).fx, sup: L.filter(t => t.cat === 'c1').some(t => t.fx)}; })()")
+        check('fixed charges are recognised in the closed months, and a monthly bank charge nobody listed', r == {'n': 5, 'ins': True, 'sup': False}, r)
+        r = e("(() => { const F = insForecast('2026-12'), U = insUsual(); return {f: [F.day, r2(F.rest), r2(F.miss), r2(F.loose), r2(F.mid)], own: [18, Math.round(U.vari * 1.3 / 31) * 10, Math.round(U.miss * 1.8 / 31) * 10, 210, r2(14000 - F.d.spent - F.d.upc - Math.round(U.vari * 1.3 / 31) * 10 - Math.round(U.miss * 1.8 / 31) * 10 - 210)], ord: F.lo <= F.mid && F.mid <= F.hi}; })()")
+        check('forecast: income less what went out, fixed to come, the usual rest and what is usually not written', r['f'] == r['own'] and r['ord'], r)
+        r = e("insSavings().map(x => [x.k, Math.round(x.y)])"); d = dict((k, v) for k, v in r if k != 'gap')
+        check('saving: price rise, fees, subscriptions and small purchases, by the year', d.get('up') == 240 and d.get('fee') == 239 and d.get('sub') == 1246 and 'small' in d, r)
+        r = e("insChanges('2026-12').map(x => [x.c.name, x.k, x.why])")
+        check('what changed this month, with the reason', r[0][0] == 'מסעדות' and r[0][1] == 'over' and 'מסעדה יום הולדת' in r[0][2], r)
+        check('a price change of a fixed charge is shown', 'סלקום אינטרנט' in t and '99' in t)
+        r = e("insMissing()"); check('share written in the group: only everyday expenses, by source', abs(r['p'] - r['app'] / (r['app'] + r['miss'])) < 1e-9 and r['rows'][0]['id'] == 'c5' and all(not x['fx'] for x in r['lines']), r['rows'])
+        p4.click('.insend'); p4.wait_for_timeout(250); check('the forecast opens its calculation', 'שעוד יבואו' in top() and 'ולא ברשימת הקבועות' in top(), top()); shut()
+        # a fixed charge marked to cancel, that is charged again
+        e("insFxSheet('f4')"); p4.wait_for_timeout(250); p4.locator('.sheet [data-v=cancel]').click(); p4.wait_for_timeout(100)
+        check('marked to cancel', e("D.ins.fx.f4.st") == 'cancel' and e("insSavings()[0].k") != 'still')
+        e("D.fixed.find(f => f.id === 'f4').xlast = '2027-01'; cacheClear()"); check('charged after it was marked: first in the list', e("insSavings()[0].k") == 'still'); e("D.fixed.find(f => f.id === 'f4').xlast = '2026-11'; delete D.ins.fx.f4; save(false)"); shut()
+        # exceptional
+        v0 = e("insUsual().vari"); e("insBaseSheet()"); p4.wait_for_timeout(250); s = top(); p4.locator('.sheet [data-act=ins-oddtx]').first.click(); p4.wait_for_timeout(100)
+        check('a fridge marked as exceptional leaves the usual, and the weekly shop is not offered', abs(v0 - e("insUsual().vari") - 3200 / 3) < .01 and 'מקרר' in s and 'שופרסל' not in s, s)
+        p4.locator('.sheet .insagain').click(); p4.wait_for_timeout(250); check('"every year": the form is filled', e("[$('#ib-n').value, $('#ib-a').value, $('#ib-m').value].join()") == 'מקרר,3200,2027-09'); shut()
+        check('home totals are not touched by the mark', abs(e("dash('2026-09').total") - 11510.7) < .01)
+        # big expenses
+        m0 = e("insForecast('2026-12').mid"); e("insBigEdit('', 'ביטוח רכב')"); p4.wait_for_timeout(250); p4.fill('#ib-a', '3600'); p4.fill('#ib-m', '2026-12'); p4.click('#ib-ok'); p4.wait_for_timeout(250)
+        check('a big expense of this month enters its forecast', abs(m0 - 3600 - e("insForecast('2026-12').mid")) < .01)
+        check('it comes back every year, once a year', e("insBigIn('2026-12', '2028-12').map(x => x.m).join()") == '2026-12,2027-12,2028-12')
+        e("D.manual.push({id: 'mm', date: '2026-12-19', amount: 3500, cat: 'c5', desc: 'ביטוח רכב הראל', pay: '', person: 'שי'}); save(false)")
+        check('once it was paid it is not counted twice', e("insForecast('2026-12').bigSum") == 0 and e("insBigIn('2026-12', '2026-12')[0].paid")); e("D.manual = []; D.ins.big = []; D.ins.oddTx = {}; save(false); render()"); shut()
+        # summary, decision, picture
+        e("ACT['ins-sum']({dataset: {id: '2026-10'}})"); p4.wait_for_timeout(250); p4.locator('.sheet [data-act=ins-setgoal]').first.click(); p4.wait_for_timeout(100); shut()
+        e("ACT['ins-sum']({dataset: {id: '2026-11'}})"); p4.wait_for_timeout(250); s = top(); p4.locator('.sheet [data-act=ins-res][data-v=yes]').click(); p4.wait_for_timeout(100)
+        check("last month's decision is asked about once", 'ההחלטה מאוקטובר' in s and e("D.ins.goal['2026-10'].res") == 'yes' and e("insGoalAsk('2026-11')") is None, s)
+        p4.locator('.sheet [data-act=ins-share]').click(); p4.wait_for_timeout(1500)
+        check('the summary is shared with what mattered in it', p4.locator('[data-sho=ins]').get_attribute('aria-checked') == 'true' and p4.locator('.shprev img').count() == 1); shut()
+        e("S.month = '2026-11'; render(); shareSheet({})"); p4.wait_for_timeout(300); check('shared from the home screen: off until chosen', p4.locator('[data-sho=ins]').get_attribute('aria-checked') == 'false'); shut()
+        # what if
+        e("insWiSheet()"); p4.wait_for_timeout(250); p4.locator('.sheet [data-act=ins-wino]').click(); p4.wait_for_timeout(100); e("ACT['ins-wiadd']({dataset: {v: 'exp'}})"); p4.wait_for_timeout(250); p4.fill('#iw-a', '350'); p4.click('#iw-ok'); p4.wait_for_timeout(300)
+        r = e("({a: D.ins.wi.map(x => [x.a, x.once]), y: insRound((insUsual().bal - 350) * 12 - 14000)})")
+        check('"what if": a month without a salary and a new monthly expense', r['a'] == [[-14000, True], [-350, False]] and f"{abs(r['y']):,}" in top(), (r, top())); shut()
+        # loading a newly closed month offers its summary
+        r = e("""async () => { const X = await loadXLSX(), mk = x => X.utils.aoa_to_sheet(x), nm = id => catById(id).name, rows = [], det = [];
+            for (const m in D.closed) for (const c in D.closed[m]) rows.push([sheetName(m), nm(c), D.closed[m][c]]);
+            for (const m in D.closedDet) for (const x of D.closedDet[m]) det.push([sheetName(m), nm(x.c), x.a, x.n]);
+            const wb = X.utils.book_new(), add = (n, h, r) => X.utils.book_append_sheet(wb, mk([h, ...r]), n);
+            add('סעיפים', ['סעיף', 'קבוצה', 'סוג'], D.cfg.cats.map(c => [c.name, groupById(c.group).name, c.kind === 'income' ? 'הכנסה' : 'משתנה'])); add('חודשים סגורים', ['חודש', 'סעיף', 'סכום'], rows); add('פירוט חודשים סגורים', ['חודש', 'סעיף', 'סכום', 'הערה'], det);
+            insS().oddTx[insOddKey('2026-09', insLines('2026-09').find(t => t.desc === 'מקרר'))] = true; const before = insUsual().vari;
+            delete D.closed['2026-11']; delete D.closedDet['2026-11']; cacheClear();
+            await importExcel(new File([X.write(wb, {bookType: 'xlsx', type: 'array'})], 'w.xlsx'));
+            return {btn: !!document.querySelector('.sheet [data-act=ins-goto][data-id="2026-11"]'), odd: insMonth('2026-09').odd, goal: !!D.ins.goal['2026-10']}; }""")
+        check('a month that was just closed offers its summary; marks and decisions stay after loading', r['btn'] and r['odd'] == 3200 and r['goal'], r)
+        p4.wait_for_timeout(250); p4.locator('.sheet [data-act=ins-goto]').click(); p4.wait_for_timeout(300); check('…and opens it', 'נובמבר בסיכום' in top()); shut()
+        # back, damaged or missing data, all designs
+        e("ACT.view({dataset: {v: 'home'}})"); p4.click('nav [data-v=insights]'); p4.mouse.click(180, 130); p4.wait_for_timeout(100); e("history.back()"); p4.wait_for_timeout(400); check('"הקודם" returns from תובנות to the screen before', e("S.view") == 'home', e("S.view"))
+        e("D.ins = {odd: 5, big: [null, {n: '<img src=x onerror=alert(1)>', a: 100, ym: '2027-01', ev: 12, id: 'z'}, {ym: 'x'}], fx: []}; save(false); S.view = 'insights'; render(); insBigSheet()"); p4.wait_for_timeout(250)
+        check('a damaged or hostile backup part is cleaned and shown as text', e("document.querySelectorAll('.sheet img').length") == 0 and '<img' in top()); shut()
+        e("delete D.ins; save(false)")
+        for th in ['grid', 'card', 'garden', 'today']:
+            for m in ['2026-09', '2026-11', '2026-12', '2027-01']: e(f"ACT.settheme({{dataset: {{t: '{th}'}}}}); S.month = '{m}'; render()")
+        e("D.closedDet = {}; save(false); render(); insMissSheet(); insCatsSheet('2026-11'); insSumSheet('2026-11')"); check('months with totals only (an old Excel file) still work', 'NaN' not in p4.locator('body').inner_text() and 'undefined' not in p4.locator('body').inner_text()); shut()
+        e("D.closed = {'2026-11': D.closed['2026-11']}; save(false); S.month = '2026-11'; render()"); check('one closed month: says there is nothing to compare with', 'אין למה להשוות' in p4.locator('#app').inner_text())
+        e("D.closed = {}; save(false); render()"); check('no closed month: explains what to do', 'לטעינת קובץ מהאקסל' in p4.locator('#app').inner_text())
+        e(SETUP); e("S.view = 'insights'; render()"); check('insights: no script errors', not e4, e4[:3]); ctx4.close()
 
         print('one icon for the phone, whatever the design')
         ctx3 = b.new_context(); p3 = ctx3.new_page(); p3.goto(url); p3.wait_for_timeout(1500); p3.reload(); p3.wait_for_timeout(1500)

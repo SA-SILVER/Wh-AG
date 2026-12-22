@@ -689,7 +689,7 @@ async function importFile(file, fromShare) {
 
 /* =============== UI state & render =============== */
 const S = {view: (location.hash || '').replace('#', '') || 'home', month: curMonth(), dismissed: new Set(), f: {q: '', src: '', g: '', pay: '', who: '', sort: ''}, rv: 'todo'};
-const VIEWS = ['home', 'data', 'review'];
+const VIEWS = ['home', 'data', 'insights', 'review'];
 if (!VIEWS.includes(S.view)) S.view = 'home';
 
 function render() {
@@ -709,7 +709,7 @@ function render() {
     return;
   }
   const sy = window.scrollY;
-  app.innerHTML = topBar() + (S.view === 'data' ? viewData() : S.view === 'review' ? viewReview() : viewHome());
+  app.innerHTML = topBar() + (S.view === 'data' ? viewData() : S.view === 'review' ? viewReview() : S.view === 'insights' ? viewInsights() : viewHome());
   nav.hidden = false; nav.innerHTML = navHtml();
   window.scrollTo(0, sy);
 }
@@ -731,7 +731,7 @@ function topBar() {
 function navHtml() {
   const n = reviewCount();
   const b = (v, ic, t, extra = '') => `<button class="${S.view === v ? 'on' : ''}" data-act="view" data-v="${v}">${ic}<span>${t}</span>${extra}</button>`;
-  return `<div class="tabs">${b('home', I.home, 'בית')}${b('data', I.flow, 'פירוט')}${b('review', I.check, 'לבדיקה', n ? `<span class="dot">${n}</span>` : '')}</div>
+  return `<div class="tabs">${b('home', I.home, 'בית')}${b('data', I.flow, 'פירוט')}${b('insights', INS_IC.tab, 'תובנות')}${b('review', I.check, 'לבדיקה', n ? `<span class="dot">${n}</span>` : '')}</div>
     <button class="fab" data-act="add" aria-label="הוספה ידנית">${I.plus}</button>`;
 }
 
@@ -1392,7 +1392,7 @@ function balSheet() {
         ${past ? '' : row('קבועות שעוד צפויות לרדת', -d.upc, d.upc ? `${d.upcoming.length === 1 ? 'חיוב אחד' : d.upcoming.length + ' חיובים'} עד סוף החודש` : 'כל הקבועות כבר ירדו', 'data-act="view" data-v="review" data-rv="fixed"')}
         <div class="txline" style="align-items:center;border-top:2px solid var(--line, #eee)"><div><b>= ${title}</b></div><div class="a ${d.bal < 0 ? 'red' : 'green'}">${d.bal < 0 ? '−' : ''} ${ils(Math.abs(d.bal), 0)}</div></div>
       </div>
-      ${past ? '' : `<p class="note" style="margin:10px 4px;line-height:1.6">לא נכללות: הוצאות משתנות שעוד לא נכתבו בקבוצה (קניות, דלק וכד' בהמשך החודש)${d.md.pend ? `, ושורות בלי סעיף (${d.md.pend})` : ''}.${rfOpen ? ` החזרים שעוד מחכים (${ils(rfOpen, 0)}) לא נכללים – הם ייכנסו כשיגיעו.` : ''}</p>`}`;
+      ${past ? '' : `<p class="note" style="margin:10px 4px;line-height:1.6">לא נכללות: הוצאות משתנות שעוד לא נכתבו בקבוצה (קניות, דלק וכד' בהמשך החודש)${d.md.pend ? `, ושורות בלי סעיף (${d.md.pend})` : ''}.${rfOpen ? ` החזרים שעוד מחכים (${ils(rfOpen, 0)}) לא נכללים – הם ייכנסו כשיגיעו.` : ''}</p>${insForecast(m) ? '<button class="ghost" data-act="ins-fc">תחזית שכוללת גם אותן</button>' : ''}`}`;
   }, {live: true, month: true});
 }
 
@@ -1820,6 +1820,7 @@ async function importExcel(file) {
   const cm = rows('חודשים סגורים') || [];
   const closed = {};
   for (const [sn, cname, amt] of cm) { const m = sheetToMonth(sn); if (!m) continue; closed[m] = closed[m] || {}; const c = catByName(String(cname).trim()); if (c && num(amt)) closed[m][c.id] = (closed[m][c.id] || 0) + num(amt); }
+  const wasClosed = new Set(Object.keys(D.closed || {}));
   D.closed = closed;
   // the lines Excel has in every closed month (amount + the note of the cell): the breakdown shown for closed months
   const det = rows('פירוט חודשים סגורים');
@@ -1831,7 +1832,7 @@ async function importExcel(file) {
   const fx = syncFixed(rows('חיובים קבועים'));
   D.meta.excelSync = Date.now();
   recategorize(); save(); stack.slice().forEach(e => closeSheet(e)); render();
-  const cms = Object.keys(closed).sort();
+  const cms = Object.keys(closed).sort(), newC = cms.filter(m => !wasClosed.has(m) && dash(m).total > 0).pop();
   openSheet(() => `${head('נטען מהאקסל')}
     <div class="stat"><div><b>${newCats.length}</b><span>סעיפים${added ? ` (${added} חדשים)` : ''}</span></div><div><b>${kx.length}</b><span>מילות מפתח</span></div><div><b>${cms.length}</b><span>חודשים סגורים</span></div></div>
     ${cms.length ? `<p class="note">החודשים ${cms.map(sheetName).join(', ')} מוצגים עכשיו לפי האקסל – מדויק ✓, ולא יופיעו יותר במסך "לבדיקה".</p>` : ''}
@@ -1839,7 +1840,7 @@ async function importExcel(file) {
     ${merged.length ? `<p class="note">סעיף שכתוב קצת אחרת אוחד עם הסעיף שבאקסל, עם כל התנועות שלו: ${merged.map(([o, n]) => `${esc(o)} ← ${esc(n)}`).join(', ')}</p>` : ''}
     ${hidden.filter(c => !wasHidden.has(c.id)).length ? `<p class="note">סעיפים שלא קיימים באקסל הוסתרו: ${hidden.filter(c => !wasHidden.has(c.id)).map(c => esc(c.name)).join(', ')}</p>` : ''}
     ${fx && (fx.ch.length || fx.ask.length) ? `<div class="label">חיובים קבועים מהאשראי והעו"ש</div><div class="card">${fx.ch.map(x => `<div class="note" style="margin:4px 0">${fxChangeLine(x)}</div>`).join('')}${fx.ask.length ? `<div class="note" style="margin:6px 0">${fx.ask.length === 1 ? 'חיוב אחד דומה' : fx.ask.length + ' חיובים דומים'} לתנועה קבועה שהגדרת – השאלה מחכה במסך "לבדיקה".</div>` : ''}</div>` : fx ? '<p class="note">חיובים קבועים: אין שינוי מהפעם הקודמת.</p>' : ''}
-    <button class="primary" data-act="close">מעולה</button>`);
+    ${newC ? `<button class="primary" data-act="ins-goto" data-id="${newC}">${mName(newC)} בסיכום: מה השפיע</button><button class="ghost" data-act="close">סגירה</button>` : '<button class="primary" data-act="close">מעולה</button>'}`);
 }
 function guideSheet() {
   D.meta.guideSeen = true; save(false);
@@ -2271,6 +2272,8 @@ function shDrawSum(G, M, O) {
   if (!top.length) { G.t('אין עדיין הוצאות בחודש הזה', R, y + 14, {size: 14, c: SH_C.muted}); y += 30; }
   y = shBars(G, y, top, M.total);
   if (top.length && Math.abs(rest) >= 1) { G.t(`ועוד ${shAmt(rest)} בשאר הקבוצות`, R, y + 10, {size: 12.5, c: SH_C.muted}); y += 24; }
+  const ins = O.ins ? insShareRows(M.m, O.income) : [];
+  if (ins.length) { y += 10; y = shLabel(G, y, 'מה השפיע, מול חודש רגיל'); for (const r of ins) { const w = G.w(r.txt, {size: 13}); G.t(G.fit(r.name, R - L - w - 16, {size: 14}), R, y + 14, {size: 14}); G.t(r.txt, L, y + 14, {size: 13, al: 'left', c: r.good ? SH_C.green : SH_C.big}); y += 28; } }
   if (O.detail && M.big.length) { y += 10; y = shLabel(G, y, 'ההוצאות הגדולות'); for (const t of M.big) y = shRow(G, y, t, O, true); }
   return shFoot(G, y + 10, M) + 4;
 }
@@ -2503,7 +2506,7 @@ function shareSheet(src) {
   const m = S.month, pm = addM(m, -1), pref = D.meta.sharePref || {};
   const secObj = src.k === 'g' ? groupById(src.id) : src.k === 'c' ? catById(src.id) : null, secName = secObj ? secObj.name : '';
   // the details (every line, descriptions) are off every time; the rest is as last time
-  const O = {type: secObj ? 'sec' : 'sum', k: src.k || '', id: src.id || '', m, detail: false, desc: false, who: pref.who !== false, income: pref.income !== false, compare: pref.compare !== false};
+  const O = {type: secObj ? 'sec' : 'sum', k: src.k || '', id: src.id || '', m, detail: false, desc: false, who: pref.who !== false, income: pref.income !== false, compare: pref.compare !== false, ins: !!src.ins};
   const st = {out: null, url: '', seq: 0, err: ''};
   const types = [['sum', 'סיכום החודש'], ...(secObj ? [['sec', secName]] : []), ['pdf', 'דוח PDF']];
   const cmpOpt = pm >= minMonth() ? [['compare', `השוואה ל${mName(pm)}`]] : [];
@@ -2511,7 +2514,7 @@ function shareSheet(src) {
   const optsFor = () => O.type === 'sec'
     ? [['detail', 'פירוט תנועות', 'כל תנועה בשורה משלה'], ...(O.detail ? [descOpt] : []), ['who', 'מי הוציא'], ...cmpOpt]
     : [['detail', O.type === 'pdf' ? 'כל התנועות' : 'ההוצאות הגדולות', O.type === 'pdf' ? 'עמודים נוספים: כל התנועות לפי קבוצה' : 'חמש ההוצאות הגדולות של החודש'],
-       ...(O.detail ? [descOpt, ['who', 'מי הוציא']] : []), ['income', 'הכנסות ויתרה'], ...cmpOpt];
+       ...(O.detail ? [descOpt, ['who', 'מי הוציא']] : []), ...(O.type === 'sum' && insShareRows(m, true).length ? [['ins', 'מה השפיע החודש', 'סעיפים שחרגו מהרגיל']] : []), ['income', 'הכנסות ויתרה'], ...cmpOpt];
   const e = openSheet(() => `${head('שיתוף')}
     <div class="seg shseg">${types.map(([k, n]) => `<button data-sht="${k}" class="${O.type === k ? 'on' : ''}">${esc(n)}</button>`).join('')}</div>
     <div class="shprev">${st.url ? `<img src="${st.url}" alt="תצוגה מקדימה של הקובץ">` : `<span class="wait">${st.err ? esc(st.err) : 'מכין…'}</span>`}</div>
@@ -2551,6 +2554,7 @@ const headShare = (t, k, id) => `<div class="sh-head"><h3>${t}</h3><div class="s
 
 /* =============== events =============== */
 const ACT = {
+  ...INS_ACT,
   view: el => {
     // the screen we leave is remembered with its scroll position, so "הקודם" brings back exactly that spot
     if (el.dataset.v !== S.view) { S.vhist = (S.vhist || []).slice(-19); S.vhist.push({v: S.view, rv: S.rv, y: window.scrollY}); }
@@ -2765,7 +2769,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '3.18';
+const APP_VERSION = '4.0';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
