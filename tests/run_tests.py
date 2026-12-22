@@ -116,10 +116,10 @@ def main():
 
         print('undo')
         # a new action (not grouped with the saves just before it, which one undo would also take back)
-        ev("undoGroupTill = 0; lastTapAt = Date.now(); setOv(D.chat[0].id, {skip: true});")
+        ev("lastTapAt = Date.now(); setOv(D.chat[0].id, {skip: true});")
         pg.wait_for_timeout(100)
         check('a change offers "ביטול"', pg.locator('#toast .undo').count() == 1)
-        ev("doUndo()")
+        ev("undoStep(true)")
         wait_js(pg, "D && D.chat && D.chat.length > 0")   # undo puts back a copy of the data; wait until it is in place
         check('undo brings it back', ev("!(D.ov[D.chat[0].id] || {}).skip"))
 
@@ -668,6 +668,54 @@ def main():
         e("D.closed = {'2026-11': D.closed['2026-11']}; save(false); S.month = '2026-11'; render()"); check('one closed month: says there is nothing to compare with', 'אין למה להשוות' in p4.locator('#app').inner_text())
         e("D.closed = {}; save(false); render()"); check('no closed month: explains what to do', 'לטעינת קובץ מהאקסל' in p4.locator('#app').inner_text())
         e(SETUP); e("S.view = 'insights'; render()"); check('insights: no script errors', not e4, e4[:3]); ctx4.close()
+
+        print('back and forward ("הקודם / הבא")')
+        ctx5 = b.new_context(viewport={'width': 360, 'height': 780}, has_touch=True); p5 = ctx5.new_page(); e5 = []
+        p5.on('pageerror', lambda x: e5.append(str(x))); p5.goto(url); wait_js(p5, 'typeof render === "function" && document.querySelector("#app").innerHTML.length > 0')
+        e = p5.evaluate; e(SETUP); e("async t => { await importFile(new File([t], 'c.txt')); stack.slice().forEach(x => closeSheet(x)); undoClear(); S.month = '2026-11'; S.view = 'review'; S.rv = 'todo'; render(); }", CHAT); p5.wait_for_timeout(300)
+        bar = lambda: p5.locator('.top .udbar').inner_text(); core = lambda: e("undoSig()")
+        check('nothing was changed: the row is not shown', bar() == '' and not p5.locator('.top .udbar').is_visible())
+        s0 = core(); p5.locator('[data-act=rvg-cat]').first.click(); p5.wait_for_timeout(100); s1 = core()
+        check('a classification: the row says what it was', 'מאפייה' in bar() and s1 != s0, bar())
+        e("ACT['t-note'] && setOv(D.chat[0].id, {note: 'בדיקה'})"); p5.mouse.click(5, 400); e("setOv(D.chat[0].id, {amount: 351})"); p5.wait_for_timeout(100); s2 = core()
+        p5.wait_for_timeout(5200)
+        p5.click('.top .udbar [data-act=undo]'); p5.wait_for_timeout(60); p5.click('.top .udbar [data-act=undo]'); p5.wait_for_timeout(60)
+        while e("HIST.back.length"): p5.click('.top .udbar [data-act=undo]')
+        check('several steps back, also after the message is gone: exactly as before', core() == s0)
+        check('at the start: הקודם is off, הבא is on', e("document.querySelector('.top [data-act=undo]').disabled && !document.querySelector('.top [data-act=redo]').disabled"))
+        while e("HIST.fwd.length"): p5.click('.top .udbar [data-act=redo]')
+        check('all the way forward: exactly as it was', core() == s2)
+        p5.click('.top .udbar [data-act=undo]'); p5.mouse.click(5, 400); e("setOv(D.chat[1].id, {amount: 90})"); check('a new change after going back: nothing to bring again', e("HIST.fwd.length") == 0)
+        p5.wait_for_timeout(200); check('kept after closing the app: the state that was reached', e("async () => { while (writing) await writing; return JSON.stringify(JSON.parse(await IDB.get('D')).ov) === JSON.stringify(D.ov); }"))
+        # the question after a choice, and windows
+        e("undoClear(); render(); ACT.tx({dataset: {id: D.chat[0].id}})"); p5.wait_for_timeout(250); s0 = core(); p5.locator('.sheet [data-act=t-cat]').click(); p5.wait_for_timeout(250); p5.locator('.sheet [data-pc=c3]').click(); p5.wait_for_timeout(400)
+        n = p5.locator('.sheet').count(); p5.locator('.sheet').last.locator('.udbar [data-act=undo]').click(); p5.wait_for_timeout(300)
+        check('from inside the windows: the choice is taken back, the question closes and the line is drawn again', core() == s0 and p5.locator('.sheet').count() == 1 and 'סופר' in p5.locator('.sheet').inner_text(), (n, p5.locator('.sheet').count()))
+        e("stack.slice().forEach(x => closeSheet(x))"); p5.wait_for_timeout(250)
+        # a form that is open holds old data: it is closed by a step, so nothing is saved into the air
+        e("undoClear(); setFixedM('f1|2026-11', {amount: 4300}); fixedEdit('f1')"); p5.wait_for_timeout(300); check('forms do not show the row', p5.locator('.sheet .udbar').count() == 0); e("undoStep(true)"); p5.wait_for_timeout(300); check('…and close when a step is taken', p5.locator('.sheet').count() == 0)
+        # backup is not a change, and stays known after a step
+        e("undoClear(); setOv(D.chat[0].id, {amount: 77}); backupDone()"); n = e("HIST.back.length"); lb = e("D.meta.lastBackup"); e("undoStep(true)"); check('a backup is not a step; after a step back it is still known, and the change since is marked', n == 1 and e("D.meta.lastBackup") == lb and e("D.meta.dirty"), n)
+        e("undoClear(); incomeSheet()"); p5.wait_for_timeout(250); p5.locator('.sheet .bud').first.click(); p5.keyboard.type('123'); n = e("HIST.back.length"); check('typing in one field is one step', n == 1, n); e("stack.slice().forEach(x => closeSheet(x))"); p5.wait_for_timeout(250)
+        e("undoClear(); for (let i = 0; i < 40; i++) { tapNo++; setOv(D.chat[0].id, {amount: 100 + i}); }"); check('at most 30 steps', e("HIST.back.length") == 30)
+        # insights
+        p5.clock.set_fixed_time('2026-12-22T12:00:00'); e(INS_DEMO); e("undoClear(); S.view = 'insights'; render(); insFxSheet('f4')"); p5.wait_for_timeout(250); s0 = core()
+        p5.locator('.sheet [data-act=ins-mark][data-v=cancel]').click(); p5.wait_for_timeout(1000); t = p5.locator('.sheet .udbar').inner_text(); p5.locator('.sheet [data-act=ins-mark][data-v=keep]').click(); p5.wait_for_timeout(100)
+        p5.locator('.sheet .udbar [data-act=undo]').click(); p5.wait_for_timeout(50); on = p5.locator('.sheet .seg .on').inner_text()
+        check('תובנות: a wrong mark is taken back step by step', 'נטפליקס' in t and 'לבטל' in t and on == 'לבטל', (t, on))
+        p5.locator('.sheet .udbar [data-act=undo]').click(); check('…to the start', core() == s0 and p5.locator('.sheet .seg .on').count() == 0); e("stack.slice().forEach(x => closeSheet(x))"); p5.wait_for_timeout(250)
+        labels = e("""() => { const L = []; const go = f => { tapNo++; f(); L.push(undoLabel()); };
+            go(() => { insS().odd['2026-09'] = true; save(); }); go(() => { insS().oddTx[insOddKey('2026-09', insLines('2026-09').find(t => t.desc === 'מקרר'))] = true; save(); }); go(() => { insS().big.push({id: 'b', n: 'טסט', a: 1000, ym: '2027-03', ev: 12}); save(); });
+            go(() => { insS().goal['2026-11'] = {t: 'א'}; save(); }); go(() => { D.manual.push({id: 'mz', date: '2026-12-02', amount: 5, cat: 'c1', desc: 'חלב'}); save(); }); go(() => { D.manual = []; save(); }); go(() => { D.kw.push(['א', 'c1']); save(); }); return L; }""")
+        check('each step is named', labels == ['ספטמבר: חודש חריג', 'מקרר: חריגה', 'נוסף: טסט', 'החלטה לחודש הבא', 'נוסף: חלב', 'נמחק: חלב', 'מילות מפתח'], labels)
+        e("S.view = 'data'; render(); window.scrollTo(0, 300)"); p5.wait_for_timeout(100)
+        r = e("""() => { undoClear(); render(); window.scrollTo(0, 300); const y = () => document.querySelector('#dq').getBoundingClientRect().top; const a = y(); setOv('q0', {note: 'x'}); return [a, y(), document.documentElement.scrollWidth, Math.min(...[...document.querySelectorAll('.top .udbar button')].map(b => b.getBoundingClientRect().height))]; }""")
+        check('the list does not jump when the row appears, and nothing is wider than the screen', abs(r[0] - r[1]) < 1.5 and r[2] <= 360, r)
+        r = e("(() => { undoClear(); S.view = 'data'; render(); setOv('q0', {note: 'מסעדה עם שם ארוך מאוד'}); D.chat[0].desc = 'תיאור ארוך מאוד של הוצאה שלא נכנס בשורה אחת'; tapNo++; setOv('q0', {cat: 'c3'}); window.scrollTo(0, 400); return 1; })()"); p5.wait_for_timeout(200)
+        r = e("(() => { const b = document.querySelector('.top .udbar').getBoundingClientRect(); return [b.top, b.left, b.right, b.height]; })()")
+        check('further down the page the row stays at the top of the screen, inside its width, also with a long name', 0 <= r[0] <= 12 and r[1] >= 0 and r[2] <= 360 and r[3] < 50, r)
+        y = e("scrollY"); p5.locator('.top .udbar [data-act=undo]').click(); check('…and works there without moving the list', abs(e("scrollY") - y) < 1.5 and e("D.ov.q0.cat") is None, (y, e("scrollY")))
+        check('back and forward: no script errors', not e5, e5[:3]); ctx5.close()
 
         print('one icon for the phone, whatever the design')
         ctx3 = b.new_context(); p3 = ctx3.new_page(); p3.goto(url); p3.wait_for_timeout(1500); p3.reload(); p3.wait_for_timeout(1500)

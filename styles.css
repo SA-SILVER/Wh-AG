@@ -397,3 +397,16 @@ button:focus-visible,[data-act]:focus-visible{outline:2px solid var(--blue);outl
 nav .tabs button{padding:7px 10px;min-width:58px}
 nav.bottom{width:max-content;max-width:calc(100vw - 12px)}
 @media (max-width:379px){nav.bottom{gap:6px}nav .tabs{padding:5px}nav .tabs button{padding:7px 6px;min-width:56px}}
+
+/* ---- הקודם / הבא: ביטול והחזרה של שינויים ---- */
+.top,.sh-head{flex-wrap:wrap}
+.sh-head h3{flex:1;min-width:0}
+.udbar,.udwrap{flex:0 0 100%;width:100%;min-width:0}
+.udwrap:has(.udbar:not(:empty)){height:50px}
+.udf .udwrap .udbar{position:fixed;top:0;left:50%;transform:translateX(-50%);width:calc(100% - 24px);max-width:456px;z-index:15;box-shadow:0 6px 22px rgba(40,40,90,.22)}
+.udbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:3px;border-radius:999px;background:var(--card);box-shadow:var(--shadow)}
+.udbar:empty{display:none}
+.udbar button{position:relative;flex:none;display:flex;align-items:center;gap:5px;height:36px;padding:0 13px;border-radius:999px;font-size:14px;background:var(--blue-soft);color:var(--ink)}
+.udbar button:disabled{opacity:.35}
+.udbar button::after{content:"";position:absolute;left:0;right:0;top:50%;height:48px;transform:translateY(-50%)}
+.udbar span{flex:1;min-width:0;text-align:center;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

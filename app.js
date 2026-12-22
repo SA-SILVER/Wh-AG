@@ -108,7 +108,7 @@ async function loadStore() {
 let writing = null, pendingJSON = null, lastJSON = null;
 function wipeStore() {
   try { localStorage.removeItem(KEY); localStorage.removeItem(LOCK_KEY); } catch {}
-  pendingJSON = null; lastJSON = null; undoBase = null;
+  pendingJSON = null; lastJSON = null; undoClear();
   IDB.del('D').catch(() => {}); IDB.del('snap').catch(() => {});
 }
 function persist(json) {
@@ -120,32 +120,107 @@ function persist(json) {
     writing = null;
   })();
 }
-// ---- undo: a change made by a tap can be undone from the message that follows it ----
-let lastTapAt = 0, undoBase = null, undoGroupTill = 0, undoTimer = 0;
-document.addEventListener('click', ev => { if (!ev.target.closest('input, textarea, select')) lastTapAt = Date.now(); }, true);
+// ---- "הקודם / הבא": every change can be taken back, step by step, and brought again ----
+// Kept in memory only: until the app is closed. A step is the data as it was before the change (at most 30 steps).
+const UNDO_MAX = 30, UNDO_CHARS = 2e7;
+let lastTapAt = 0, tapNo = 0, undoTimer = 0, lastSig = null;
+const HIST = {back: [], fwd: [], tap: -1, at: 0};
+// what is about the phone and not about the money (last backup, sharing choices…) stays as it is now when a step is taken back
+const UNDO_KEEP = ['dirty', 'dirtySince', 'lastBackup', 'backupAt', 'lastExport', 'encOff', 'guideSeen', 'sharePref'];
+const undoSig = () => JSON.stringify(D, function (k, v) { return this === D.meta && UNDO_KEEP.includes(k) ? undefined : v; });
+document.addEventListener('click', ev => { if (!ev.target.closest('input, textarea, select')) { lastTapAt = Date.now(); tapNo++; } }, true);
+document.addEventListener('keydown', ev => { if (ev.key === 'Enter') { lastTapAt = Date.now(); tapNo++; } }, true);
+function undoClear() { HIST.back = []; HIST.fwd = []; HIST.tap = -1; lastSig = D ? undoSig() : null; }
 function save(dirty = true, opts = {}) {
+  insS();
   if (dirty) { if (!D.meta.dirty) D.meta.dirtySince = Date.now(); D.meta.dirty = true; }
   cacheClear();
-  const json = JSON.stringify(D);
-  if (lastJSON && json !== lastJSON && !opts.noUndo && (opts.undo || (dirty && Date.now() - lastTapAt < 4000))) {
-    if (Date.now() > undoGroupTill) undoBase = lastJSON;      // several saves of one action = one undo
-    undoGroupTill = Date.now() + 900;
-    clearTimeout(undoTimer); undoTimer = setTimeout(offerUndo, 0);
+  const json = JSON.stringify(D), sig = undoSig();
+  if (lastJSON && lastSig && sig !== lastSig && !opts.noUndo) {
+    // several saves of one tap, or typing in one field, are one step
+    const a = document.activeElement, typing = a && a.matches('input, textarea');
+    if (HIST.back.length && HIST.tap === tapNo && (typing || Date.now() - HIST.at < 900)) HIST.back[HIST.back.length - 1].label = '';
+    else {
+      HIST.back.push({json: lastJSON, label: ''});
+      while (HIST.back.length > UNDO_MAX || (HIST.back.length > 1 && HIST.back.reduce((s, x) => s + x.json.length, 0) > UNDO_CHARS)) HIST.back.shift();
+    }
+    HIST.fwd = []; HIST.tap = tapNo; HIST.at = Date.now();
+    clearTimeout(undoTimer); undoTimer = setTimeout(() => { undoSync(); if (opts.undo || (dirty && Date.now() - lastTapAt < 4000)) offerUndo(); }, 0);
   }
-  lastJSON = json;
+  lastJSON = json; lastSig = sig;
   persist(json);
 }
 function offerUndo() {
-  if (!undoBase) return;
+  if (!HIST.back.length) return;
   const el = $('#toast'), recent = el.classList.contains('on') && Date.now() - (toast.at || 0) < 400;
   toast(recent ? el.dataset.t : 'נשמר', 5000, true);
 }
-function doUndo() {
-  if (!undoBase) return;
-  D = JSON.parse(undoBase); undoBase = null; undoGroupTill = 0;
-  cacheClear(); lastJSON = JSON.stringify(D); persist(lastJSON);
-  render(); refreshSheets(); toast('בוטל ✓');
+function undoStep(back) {
+  const from = back ? HIST.back : HIST.fwd, to = back ? HIST.fwd : HIST.back;
+  if (!D || !from.length) return;
+  undoLabel();
+  const x = from.pop(), now = D; to.push({json: JSON.stringify(D), label: x.label});
+  D = JSON.parse(x.json);
+  for (const k of UNDO_KEEP) if (now.meta[k] === undefined) delete D.meta[k]; else D.meta[k] = now.meta[k];
+  if (!D.meta.dirty) D.meta.dirtySince = Date.now();
+  D.meta.dirty = true; HIST.tap = -1;
+  cacheClear(); lastJSON = JSON.stringify(D); lastSig = undoSig(); persist(lastJSON);
+  // a form that is open still holds the data from before the step, so it is closed; windows that only show data are drawn again
+  const a = document.activeElement; if (a && a !== document.body) a.blur();
+  stack.slice().reverse().forEach(e => { if (!e.opts.live) closeSheet(e); });
+  render(); refreshSheets(); undoSync();
+  toast(`${back ? 'בוטל' : 'הוחזר'}: ${x.label}`, 2600);
 }
+// what the last step did, in a few words – found by comparing the data before and after it
+function undoLabel() {
+  const x = HIST.back[HIST.back.length - 1]; if (!x) return '';
+  if (!x.label) { try { x.label = undoDescribe(JSON.parse(x.json), D); } catch { x.label = 'השינוי האחרון'; } }
+  return x.label;
+}
+function undoDescribe(A, B) {
+  const ne = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+  const cut = t => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > 26 ? t.slice(0, 25) + '…' : t; };
+  const cat = id => id === SKIP ? 'לא לייבא' : ((B.cfg.cats.find(c => c.id === id) || A.cfg.cats.find(c => c.id === id) || {}).name || '');
+  const keys = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])].filter(k => ne((a || {})[k], (b || {})[k]));
+  // one item was added, removed or edited in a list
+  const one = (a, b, name, what) => {
+    const m = l => Object.fromEntries((l || []).map(x => [x.id, x])), p = m(a), q = m(b), ch = keys(p, q); if (!ch.length) return '';
+    if (ch.length > 1) return `${what}: ${ch.length} שינויים`;
+    const x = q[ch[0]] || p[ch[0]]; return `${!p[ch[0]] ? 'נוסף' : !q[ch[0]] ? 'נמחק' : 'נערך'}: ${cut(name(x) || what)}`;
+  };
+  if (ne((A.meta || {}).excelSync, (B.meta || {}).excelSync)) return 'טעינת הקובץ מהאקסל';
+  if (ne((A.meta || {}).lastImport, (B.meta || {}).lastImport)) return 'ייבוא הצ\'אט מהקבוצה';
+  const ov = keys(A.ov, B.ov);
+  if (ov.length) {
+    const it = B.chat.find(x => x.id === ov[0]) || (B.rfPre || []).find(x => x.id === ov[0]) || {}, p = A.ov[ov[0]] || {}, q = B.ov[ov[0]] || {}, ch = keys(p, q);
+    const what = q.skip && !p.skip ? 'לא לייבא' : ch.includes('cat') ? (q.cat ? cat(q.cat) : 'בלי סעיף') : ch.includes('amount') ? 'סכום' : ch.includes('pay') ? 'אמצעי תשלום' : ch.includes('note') ? 'הערה' : ch.includes('rfOf') || ch.includes('refundDone') ? 'החזר' : 'שינוי';
+    return ov.length > 1 && !ch.includes('notDup') ? `${ov.length} שורות: ${what}` : `${cut(it.desc || it.text || 'שורה')}: ${ch.includes('notDup') ? 'שתי הוצאות שונות' : what}`;
+  }
+  const li = one(A.manual, B.manual, x => x.desc || cat(x.cat), 'רישום ידני') || one(A.fixed, B.fixed, x => x.name, 'קבועות'); if (li) return li;
+  if (ne(A.fixedM, B.fixedM)) return 'סכום של קבועה או הכנסה';
+  const a = A.ins || {}, b = B.ins || {};
+  const f = keys(a.fx, b.fx)[0]; if (f) { const n = cut((B.fixed.find(x => x.id === f) || {}).name), s = (b.fx || {})[f]; return `${n}: ${s ? INS_ST[s.st] || 'סימון' : 'הסימון הוסר'}`; }
+  const m = keys(a.odd, b.odd)[0]; if (m) return `${mName(m)}: ${(b.odd || {})[m] ? 'חודש חריג' : 'לא חריג'}`;
+  const t = keys(a.oddTx, b.oddTx)[0]; if (t) return `${cut(t.split('|').slice(3).join('|'))}: ${(b.oddTx || {})[t] ? 'חריגה' : 'לא חריגה'}`;
+  const big = one(a.big, b.big, x => x.n, 'הוצאה גדולה') || one(a.wi, b.wi, x => x.n, 'מה אם'); if (big) return big;
+  if (ne(a.goal, b.goal)) return 'החלטה לחודש הבא';
+  if (ne(A.kw, B.kw)) return 'מילות מפתח';
+  if (ne(A.cfg, B.cfg)) return 'הגדרות';
+  return 'השינוי האחרון';
+}
+// right = הקודם, left = הבא, and between them what will be taken back. Shown only when there is something to take back or bring again
+const UNDO_IC = {
+  back: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>',
+  fwd: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
+};
+function undoBar() {
+  const b = HIST.back.length, f = HIST.fwd.length; if (!D || (!b && !f)) return '';
+  return `<button data-act="undo" ${b ? '' : 'disabled'} aria-label="הקודם: ביטול השינוי האחרון">${UNDO_IC.back}הקודם</button><span>${b ? esc(undoLabel()) : `בוטל: ${esc(HIST.fwd[f - 1].label)}`}</span><button data-act="redo" ${f ? '' : 'disabled'} aria-label="הבא: החזרת השינוי שבוטל">הבא${UNDO_IC.fwd}</button>`;
+}
+// the top of the page scrolls away, so further down the row floats at the top of the screen; its place in the page is kept
+function undoFloat() { const w = document.querySelector('.top .udwrap'); document.body.classList.toggle('udf', !!w && w.offsetHeight > 0 && w.getBoundingClientRect().top < 4); }
+addEventListener('scroll', undoFloat, {passive: true});
+function undoSync() { const h = undoBar(); document.querySelectorAll('.udbar').forEach(el => { if (el.innerHTML !== h) el.innerHTML = h; }); }
 // ---- one calculation per change: month lists are kept until the data changes ----
 const CACHE = new Map();
 const cacheClear = () => CACHE.clear();
@@ -708,10 +783,13 @@ function render() {
       <p class="note" style="margin-top:22px">🔒 הכל נשמר רק בטלפון הזה. האפליקציה חסומה לאינטרנט – היא לא יכולה לשלוח שום דבר לשום מקום.</p></div>`;
     return;
   }
-  const sy = window.scrollY;
+  const bar = () => { const t = app.querySelector('.top'); return t ? t.offsetHeight : 0; };
+  const sy = window.scrollY, b0 = bar();
   app.innerHTML = topBar() + (S.view === 'data' ? viewData() : S.view === 'review' ? viewReview() : S.view === 'insights' ? viewInsights() : viewHome());
   nav.hidden = false; nav.innerHTML = navHtml();
-  window.scrollTo(0, sy);
+  // when the הקודם/הבא row appears or goes, the list stays where it was on the screen
+  window.scrollTo(0, sy > 0 ? Math.max(0, sy + bar() - b0) : sy);
+  undoFloat();
 }
 function minMonth() { return D.cfg.start.slice(0, 7); }
 function topBar() {
@@ -724,6 +802,7 @@ function topBar() {
       <button data-act="month" data-k="1" ${m >= addM(curMonth(), 1) ? 'disabled' : ''} aria-label="חודש הבא">${I.l}</button>
     </div>
     <button class="iconbtn" data-act="sync" aria-label="חיבור לאקסל – ייצוא וטעינה" title="חיבור לאקסל – ייצוא וטעינה" style="width:auto;padding:0 12px;border-radius:999px;gap:5px;display:flex;align-items:center;font-size:12.5px;font-weight:600"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 9.5h16M10 9.5V20"/><path d="M13 13.2h4M13 16.6h4"/></svg>אקסל</button>
+    <div class="udwrap"><div class="udbar">${undoBar()}</div></div>
   </div>
   ${S.waitingSW ? `<button class="banner" data-act="update" style="background:var(--green-soft)"><span>🆕 יש גרסה חדשה${S.newVersion ? ' (' + esc(S.newVersion.version) + ')' : ''}</span><b>מה חדש ←</b></button>` : ''}
   <div class="fresh">${li ? `מעודכן לפי ייצוא עד ${li.until ? dShort(li.until.slice(0, 10)) + ' ' + li.until.slice(11) : '—'}` : 'עוד לא יובא צ\'אט'}${D.meta.dirty ? ' · <a href="#" data-act="backup" style="color:var(--pink)">יש שינויים שלא גובו</a>' : ''}</div>`;
@@ -1126,7 +1205,7 @@ function learnSheet(it, cat) {
     <label class="field"><span>איזו מילה תזהה בפעם הבאה את הסעיף הזה?</span><input class="inp" id="lw" value="${esc(guess)}"></label>
     <div class="chips">${words.slice(0, 6).map(w => `<button data-w="${esc(w)}">${esc(w)}</button>`).join('')}</div>
     <button class="primary" id="lw-ok">לזכור</button><button class="ghost" data-act="close">לא הפעם</button>`, {
-    mount(sh) {
+    undo: true, mount(sh) {
       sh.addEventListener('click', ev => { const b = ev.target.closest('[data-w]'); if (b) $('#lw', sh).value = b.dataset.w; if (ev.target.closest('#lw-ok')) {
         const w = $('#lw', sh).value.trim(); if (!w) return;
         D.kw = D.kw.filter(([k]) => k !== w); D.kw.push([w, cat]);
@@ -1144,7 +1223,7 @@ function learnSkipSheet(it) {
     <div class="chips" style="margin-top:8px">${words.slice(0, 6).map(w => `<button data-w="${esc(w)}">${esc(w)}</button>`).join('')}</div>
     <button class="primary" id="sk-ok">כן, לדלג תמיד</button><button class="ghost" data-act="close">רק הפעם</button>
     <p class="note">למשל "הפקדה" – כשמפקידים מזומן שכבר נרשם כהכנסה. אפשר לבטל ב"מילות מפתח".</p>`, {
-    mount(sh) { sh.addEventListener('click', ev => { const b = ev.target.closest('[data-w]'); if (b) $('#sk-w', sh).value = b.dataset.w;
+    undo: true, mount(sh) { sh.addEventListener('click', ev => { const b = ev.target.closest('[data-w]'); if (b) $('#sk-w', sh).value = b.dataset.w;
       if (ev.target.closest('#sk-ok')) { const w = $('#sk-w', sh).value.trim(); if (!w) return; D.kw = D.kw.filter(([k]) => k !== w); D.kw.push([w, SKIP]); recategorize(); save(); closeSheet(); render(); toast(`שורות עם "${w}" לא ייספרו`); } }); }
   });
 }
@@ -1243,13 +1322,16 @@ function kwSuggestSheet() {
 
 /* =============== sheets =============== */
 const stack = [];
+let painting = null;      // the window that is being drawn now
+// "הקודם / הבא" is shown in windows that show data (live), and in the question that follows a choice (undo) – not in forms
+const headUndo = () => painting && (painting.opts.live || painting.opts.undo) ? `<div class="udbar">${undoBar()}</div>` : '';
 function openSheet(build, opts = {}) {
   const ov = document.createElement('div'); ov.className = 'ov';
   ov.innerHTML = `<div class="sheet" role="dialog"></div>`;
   document.body.appendChild(ov);
   const sh = ov.firstChild, e = {ov, sh, build, opts};
   // a window that is drawn again keeps its own scroll position
-  stack.push(e); e.paint = () => { const st = sh.scrollTop; sh.innerHTML = build(e); sh.scrollTop = st; };
+  stack.push(e); e.paint = () => { const st = sh.scrollTop; painting = e; try { sh.innerHTML = build(e); } finally { painting = null; } sh.scrollTop = st; };
   e.paint(); opts.mount && opts.mount(sh, e);
   requestAnimationFrame(() => ov.classList.add('on'));
   ov.addEventListener('click', ev => { if (ev.target === ov) closeSheet(e); });
@@ -1264,7 +1346,7 @@ function closeSheet(e) {
   e.opts.onClose && e.opts.onClose();
 }
 function refreshSheets() { for (const e of stack) if (e.opts.live && !e.sh.contains(document.activeElement)) e.paint(); }
-const head = t => `<div class="sh-head"><h3>${t}</h3><button class="x-btn" data-act="close" aria-label="סגירה">✕</button></div>`;
+const head = t => `<div class="sh-head"><h3>${t}</h3><button class="x-btn" data-act="close" aria-label="סגירה">✕</button>${headUndo()}</div>`;
 function findTx(id) {
   if (id.startsWith('i:')) return entryByKey('inc:' + id.slice(2));
   if (id.startsWith('f:')) { const [fid, m] = id.slice(2).split('|'); return fixedFor(m).find(x => x.fid === fid); }
@@ -1650,7 +1732,7 @@ function kwSheet() {
     <div class="row2"><input class="inp" id="kw-w" placeholder="מילה"><button class="inp" id="kw-c" style="text-align:right">${cat ? esc(kwCatName(cat)) : 'סעיף…'}</button></div>
     <button class="primary" id="kw-add">הוספה</button>
     <div class="card" style="padding:4px 12px;margin-top:14px">${D.kw.map(([k, c], i) => [k, c, i]).reverse().map(([k, c, i]) => `<div class="setrow" style="grid-template-columns:1fr 1fr 34px"><b style="font-size:14px;white-space:pre">${esc(k)}</b><span class="note">${esc(kwCatName(c))}</span><button class="danger" data-del="${i}">✕</button></div>`).join('')}</div>`, {
-    mount(sh, e) {
+    live: true, mount(sh, e) {
       sh.addEventListener('click', ev => {
         const d = ev.target.closest('[data-del]'); if (d) { D.kw.splice(+d.dataset.del, 1); recategorize(); save(); e.paint(); return; }
         if (ev.target.closest('#kw-c')) pickCat('לאיזה סעיף?', null, cat, c => { cat = c; $('#kw-c', sh).textContent = kwCatName(c); }, true);
@@ -1665,7 +1747,7 @@ function paysSheet() {
     <p class="note">כרטיס מזוהה לפי השם שכתוב בהודעה, למשל "אשראי דני כאל" או "אשראי דני ישראכרט". כרטיס חדש בפורמט "אשראי + שם + חברה" נוסף לכאן לבד בייבוא. אפשר גם להוסיף ידנית – בדיוק כמו שכותבים בקבוצה.</p>
     <div class="card" style="padding:4px 12px">${D.cfg.pays.map((p, i) => `<div class="setrow" style="grid-template-columns:1fr auto 34px"><b style="font-size:14px">${esc(p)}</b><span class="note">${D.chat.filter(it => it.pay === p).length} שורות</span><button class="danger" data-del="${i}">✕</button></div>`).join('')}</div>
     <div class="row2" style="margin-top:10px;grid-template-columns:1fr auto"><input class="inp" id="py-new" placeholder="למשל: אשראי רותי מקס"><button class="smallbtn" id="py-add">הוספה</button></div>`, {
-    mount(sh, e) {
+    live: true, mount(sh, e) {
       const redetect = () => { for (const it of D.chat) if (!(D.ov[it.id] || {}).pay) it.pay = detectPay(it.text, it.person, []).pay; };
       sh.addEventListener('click', ev => {
         const d = ev.target.closest('[data-del]');
@@ -1992,14 +2074,14 @@ function confirmRestore(d, file) {
     <button class="primary" id="rs-go">לשחזר</button><button class="ghost" data-act="close">ביטול</button>`, {
     mount(sh) { sh.addEventListener('click', async ev => { if (!ev.target.closest('#rs-go')) return;
       if (D) { try { await IDB.put('snap', JSON.stringify({at: Date.now(), json: JSON.stringify(D)})); } catch {} }
-      D = d; migrate(); migrate3(); migrate4(); migrate5(); migrate6(); D.meta.dirty = false; save(false); stack.slice().forEach(e => closeSheet(e)); render(); toast('הנתונים שוחזרו', 4000);
+      D = d; migrate(); migrate3(); migrate4(); migrate5(); migrate6(); D.meta.dirty = false; save(false); undoClear(); stack.slice().forEach(e => closeSheet(e)); render(); toast('הנתונים שוחזרו', 4000);
       if (S.pendingShare) setTimeout(importPendingShare, 600);
     }); }
   });
 }
 async function unRestore() {
   let s; try { s = JSON.parse(await IDB.get('snap')); } catch {} if (!s) return toast('אין מצב קודם לחזור אליו');
-  D = JSON.parse(s.json); save(false); await IDB.del('snap'); stack.slice().forEach(e => closeSheet(e)); render(); toast('חזרת למצב שלפני השחזור ✓', 4000);
+  D = JSON.parse(s.json); save(false); undoClear(); await IDB.del('snap'); stack.slice().forEach(e => closeSheet(e)); render(); toast('חזרת למצב שלפני השחזור ✓', 4000);
 }
 // ---- keeping the section settings through a wipe ----
 // Only settings, never amounts: groups and sections (without expected-income amounts), keywords, payment methods,
@@ -2011,7 +2093,7 @@ function settingsOf(d) {
 }
 function applySettings(s) {
   D = blank(); D.cfg = {...D.cfg, ...s.cfg}; D.kw = s.kw || []; D.meta.guideSeen = !!s.guideSeen;
-  save(false); stack.slice().forEach(e => closeSheet(e)); render();
+  save(false); undoClear(); stack.slice().forEach(e => closeSheet(e)); render();
   toast(`חזרו ${D.cfg.cats.length} סעיפים ו-${D.kw.length} מילות מפתח. עכשיו מייבאים את הצ'אט`, 5000);
 }
 async function keepInfo() { try { const k = await IDB.get('keep'); return k ? {at: JSON.parse(k).at} : null; } catch { return null; } }
@@ -2550,7 +2632,7 @@ function shareSheet(src) {
   make();
 }
 // a window's title with a share button next to the close button (groups and sections)
-const headShare = (t, k, id) => `<div class="sh-head"><h3>${t}</h3><div class="sh-acts"><button class="x-btn" data-act="share" data-k="${k}" data-id="${esc(id)}" aria-label="שיתוף או ייצוא">${I.share}</button><button class="x-btn" data-act="close" aria-label="סגירה">✕</button></div></div>`;
+const headShare = (t, k, id) => `<div class="sh-head"><h3>${t}</h3><div class="sh-acts"><button class="x-btn" data-act="share" data-k="${k}" data-id="${esc(id)}" aria-label="שיתוף או ייצוא">${I.share}</button><button class="x-btn" data-act="close" aria-label="סגירה">✕</button></div>${headUndo()}</div>`;
 
 /* =============== events =============== */
 const ACT = {
@@ -2650,7 +2732,8 @@ const ACT = {
   importset: () => importSettings(),
   export: () => exportSheet(),
   close: () => closeSheet(),
-  undo: () => doUndo(),
+  undo: () => undoStep(true),
+  redo: () => undoStep(false),
   update: () => updateSheet(),
   lock: () => lockSheet(),
   checkupd: () => checkUpdate(),
@@ -2769,7 +2852,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '4.0';
+const APP_VERSION = '4.1';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
@@ -2992,7 +3075,7 @@ addEventListener('pointerdown', shieldOff, true);   // safety net: touching the 
 (async () => {
   D = await loadStore();
   migrate(); migrate3(); migrate4(); migrate5(); migrate6();
-  if (D) lastJSON = JSON.stringify(D);
+  if (D) { insS(); lastJSON = JSON.stringify(D); lastSig = undoSig(); }
   const sharedNow = new URLSearchParams(location.search).has('shared');
   if (sharedNow) history.replaceState(null, '', location.pathname);
   const s0 = ses.get(), awayTooLong = s0.hiddenAt && Date.now() - s0.hiddenAt >= (L.grace ?? 60) * 1000;
