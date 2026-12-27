@@ -149,6 +149,7 @@ function save(dirty = true, opts = {}) {
   }
   lastJSON = json; lastSig = sig;
   persist(json);
+  Vault.changed();
 }
 function offerUndo() {
   if (!HIST.back.length) return;
@@ -776,11 +777,12 @@ function render() {
     app.innerHTML = `<div class="empty" style="padding-top:70px">${I.flower}<h2>איפה <span class="script">הכסף</span></h2>
       ${S.pendingShare ? `<div class="banner" style="max-width:340px;margin:12px auto"><span>💬 יש צ'אט ששותף מווטסאפ ומחכה. קודם משחזרים מגיבוי – והוא ייובא מיד אחר כך.</span></div>` : ''}
       <p style="line-height:1.6">יש קובץ גיבוי? <b>שחזור מגיבוי</b> מחזיר את הסעיפים, מילות המפתח וכל הנתונים.<br>כדי לקלוט הוצאות: בקבוצה ← ⋮ ← עוד ← <b>ייצוא צ'אט</b> ← ללא מדיה ← <b>איפה הכסף</b>.</p>
-      <button class="primary" data-act="restore" style="max-width:300px;margin:20px auto 0">שחזור מגיבוי</button>
+      <button class="primary" data-act="restore" style="max-width:300px;margin:20px auto 0">שחזור מקובץ גיבוי</button>
+      ${Vault.connected() ? '<button class="ghost" data-act="autorestore" style="max-width:300px;margin:10px auto 0">שחזור מהגיבוי האוטומטי</button>' : ''}
       ${S.keep ? `<button class="ghost" data-act="keep-restore" style="max-width:300px;margin:10px auto 0">החזרת הגדרות הסעיפים ששמרת (${new Date(S.keep.at).toLocaleDateString('he-IL')})</button>` : ''}
       <button class="ghost" data-act="restore-settings" style="max-width:300px;margin:10px auto 0">רק הגדרות הסעיפים מקובץ גיבוי</button>
       <button class="ghost" data-act="${S.pendingShare ? 'share-now' : 'import'}" style="max-width:300px;margin:10px auto 0">${S.pendingShare ? 'לייבא בלי גיבוי' : 'ייבוא צ\'אט מקובץ'}</button>
-      <p class="note" style="margin-top:22px">🔒 הכל נשמר רק בטלפון הזה. האפליקציה חסומה לאינטרנט – היא לא יכולה לשלוח שום דבר לשום מקום.</p></div>`;
+      <p class="note" style="margin-top:22px">🔒 הנתונים נשמרים בטלפון הזה. החוצה יוצא רק גיבוי נעול בסיסמה, למאגר הפרטי שלך בגיטהאב, וכל כתובת אחרת חסומה.</p></div>`;
     return;
   }
   const bar = () => { const t = app.querySelector('.top'); return t ? t.offsetHeight : 0; };
@@ -879,7 +881,7 @@ function viewHome() {
   const days = D.meta.dirtySince ? Math.floor((Date.now() - D.meta.dirtySince) / 864e5) : 0;
   return `<h1 class="hero month">${hero}<button class="shbtn" data-act="share" aria-label="שיתוף או ייצוא של החודש" title="שיתוף">${I.share}</button></h1>
     ${d.closed ? `<div style="text-align:center;margin:-8px 0 12px"><span class="tag ok">✓ מדויק – לפי האקסל (נסגר)</span></div>` : ''}
-    ${days >= 7 && !S.dismissed.has('bk') ? `<button class="banner" data-act="backup" style="background:#FDEAF1"><span>💾 יש שינויים שלא גובו כבר ${days} ימים</span><b>לגבות ←</b></button>` : ''}
+    ${days >= 7 && !autoOk() && !S.dismissed.has('bk') ? `<button class="banner" data-act="backup" style="background:#FDEAF1"><span>💾 יש שינויים שלא גובו כבר ${days} ימים</span><b>לגבות ←</b></button>` : ''}
     ${staleBanner(cur)}
     ${pAll && !d.closed ? `<button class="banner" data-act="view" data-v="review" data-rv="todo"><span>${d.md.pend ? `${d.md.pend === 1 ? 'שורה אחת' : d.md.pend + ' שורות'} ב${mName(S.month)}${pAll > d.md.pend ? ` (${pAll} בסך הכל)` : ''}` : `${pAll === 1 ? 'שורה אחת' : pAll + ' שורות'} מחודשים אחרים`} עוד בלי סעיף, ולא נספרות</span><b>לסדר ←</b></button>` : ''}
     <div class="stat kpi k2">
@@ -1624,7 +1626,7 @@ function fixedEdit(id) {
 
 /* ---- settings ---- */
 function settingsSheet() {
-  const bk = D.meta.lastBackup ? (D.meta.dirty ? '<span class="v warn">יש שינויים שלא גובו</span>' : `<span class="v">${new Date(D.meta.lastBackup).toLocaleDateString('he-IL')}</span>`) : '<span class="v warn">עוד לא – כדאי לגבות</span>';
+  const bk = autoOk() ? '<span class="v">אוטומטי, פועל</span>' : D.meta.lastBackup ? (D.meta.dirty ? '<span class="v warn">יש שינויים שלא גובו</span>' : `<span class="v">${new Date(D.meta.lastBackup).toLocaleDateString('he-IL')}</span>`) : '<span class="v warn">עוד לא – כדאי לגבות</span>';
   openSheet(() => `${head('הגדרות')}
     <div class="gname">סעיפים ונתונים</div>
     <div class="actlist">
@@ -1649,7 +1651,8 @@ function settingsSheet() {
     <div class="gname">אבטחה וגיבוי</div>
     <div class="actlist">
       <button data-act="backup">גיבוי ${bk}</button>
-      <button data-act="restore">שחזור מגיבוי <span>›</span></button>
+      <button data-act="autorestore">שחזור מהגיבוי האוטומטי <span>›</span></button>
+      <button data-act="restore">שחזור מקובץ גיבוי <span>›</span></button>
       <button data-act="lock">נעילה בקוד / טביעת אצבע <span class="v">${lockOn() ? (L.bio ? 'קוד + טביעת אצבע' : 'קוד') : 'כבויה'}</span></button>
     </div>
     <div class="gname">על האפליקציה</div>
@@ -1658,7 +1661,7 @@ function settingsSheet() {
       <button data-act="history">היסטוריית גרסאות <span>›</span></button>
       <button data-act="wipe" class="danger">מחיקת כל הנתונים מהטלפון <span>🗑</span></button>
     </div>
-    <p class="note">הכל נשמר רק בדפדפן בטלפון הזה. ניקוי נתוני הדפדפן מוחק אותו – לכן כדאי לגבות אחרי שינויים בתקציבים, בקבועות או בתיקונים. את ההוצאות עצמן תמיד אפשר לייבא שוב מהצ'אט.</p>`);
+    <p class="note">הכל נשמר בדפדפן בטלפון הזה, וניקוי נתוני הדפדפן מוחק אותו. הגיבוי האוטומטי שומר עותק נעול בגיטהאב וקובץ נעול בהורדות. את ההוצאות עצמן תמיד אפשר לייבא שוב מהצ'אט.</p>`);
 }
 // "גינה קטנה": a flower that grows with what is left of the month's income (only in that design)
 function gardenStage(d) { if (!d.incExp || d.bal <= 0) return 0; const r = d.bal / d.incExp; return r < .1 ? 1 : r < .25 ? 2 : 3; }
@@ -2009,6 +2012,8 @@ async function backupSheet() {
   const share = canShareFile(), saved = FS_OK ? await fsGet() : null;
   let snapInfo = null; try { const s = await IDB.get('snap'); if (s) snapInfo = {at: JSON.parse(s).at}; } catch {}
   openSheet(() => `${head('גיבוי')}
+    ${autoCard()}
+    <p style="margin:14px 0 0"><b>גיבוי ידני</b></p>
     <p class="note">${D.meta.lastBackup ? `גיבוי אחרון: ${new Date(D.meta.lastBackup).toLocaleString('he-IL')}.` : 'עוד לא נוצר גיבוי.'} הגיבוי שומר הכל: הוצאות, סעיפים, קבועות, הזנות ידניות, תיקונים ומילות מפתח.</p>
     ${FS_OK ? (saved ? `<div class="card" style="padding:12px 14px;margin:6px 0"><span class="note">קובץ הגיבוי:</span><div style="margin-top:2px">${esc(saved.name.replace(/\.json$/i, ''))}</div></div>
         <button class="primary" id="bk-save">גיבוי עכשיו – מעדכן את אותו קובץ</button>
@@ -2052,6 +2057,7 @@ async function restore(file) {
   if (!file) return;
   let o;
   try { o = JSON.parse(await file.text()); } catch { return toast('זה לא קובץ גיבוי של האפליקציה', 4000); }
+  if (Vault.isLocked(o)) return openLocked(o);
   const go = d => {
     if (!d || !d.cfg || !Array.isArray(d.chat)) return toast('זה לא קובץ גיבוי של האפליקציה', 4000);
     if (S.restoreMode === 'settings') { S.restoreMode = ''; return applySettings(settingsOf(d)); }   // sections, keywords, settings – no amounts
@@ -2105,7 +2111,7 @@ function restoreKept() {
 }
 function wipeSheet() {
   openSheet(() => `${head('מחיקת הנתונים מהטלפון')}
-    <p>זה מוחק מהטלפון את כל ההוצאות, הרישומים הידניים, התיקונים, התנועות הקבועות וההכנסות הצפויות. אי אפשר לבטל.</p>
+    <p>זה מוחק מהטלפון את כל ההוצאות, הרישומים הידניים, התיקונים, התנועות הקבועות וההכנסות הצפויות. אי אפשר לבטל. עותקים נעולים שכבר בגיטהאב או בהורדות נשארים שם.</p>
     <label class="field" style="display:flex;gap:10px;align-items:flex-start;line-height:1.5"><input type="checkbox" id="w-keep" checked style="margin-top:4px"> <span>לשמור את הגדרות הסעיפים, כדי שיהיה אפשר להחזיר אותן אחרי המחיקה: סעיפים וקבוצות, מילות מפתח, אמצעי תשלום והגדרות ייבוא – בלי שום סכום. נשמרות רק בטלפון הזה, מוצפנות בסיסמה שתבחר עכשיו.</span></label>
     <button class="ghost" data-act="backup">קודם ליצור גיבוי</button><button class="primary" id="w-go" style="background:var(--red)">למחוק</button>`, {
     mount(sh) { sh.addEventListener('click', ev => { if (!ev.target.closest('#w-go')) return;
@@ -2119,6 +2125,35 @@ function wipeSheet() {
       });
     }); }
   });
+}
+
+
+/* ---- the automatic backup (backup.js): locked copies in the owner's private GitHub repository + a locked file in the downloads ---- */
+const autoOk = () => Vault.state().cls === 'ok';
+function autoStart() {
+  Vault.init({app: 'kesef', name: 'איפה הכסף', lockedFile: true, sig: () => undoSig(),
+    get: () => D && (D.chat.length || D.manual.length || D.fixed.length || D.kw.length || D.cfg.cats.length) ? {...D, meta: {...D.meta, backupAt: Date.now()}} : null});
+}
+function autoCard() {
+  const s = Vault.state(), c = s.cls === 'ok' ? 'var(--green)' : s.cls === 'bad' ? 'var(--red)' : 'inherit';
+  return `<div class="card" style="padding:12px 14px;margin:6px 0"><b>גיבוי אוטומטי</b><p class="note" style="margin:4px 0 0"><span style="color:${c}">${esc(s.gh)}</span>${Vault.connected() ? `<br>${esc(s.file)}` : ''}</p>
+    ${Vault.connected() ? '' : '<a class="ghost" href="../attendance/" style="display:block;text-align:center;text-decoration:none;color:inherit;margin-top:8px">לחיבור, באפליקציית הנוכחות</a>'}</div>`;
+}
+async function autoRestore() {
+  if (!Vault.connected()) return toast(Vault.state().gh, 6000);
+  toast('מחפש גיבויים…', 3000);
+  let l; try { l = await Vault.list(); } catch (e) { return toast(e.code === 'net' ? 'אין חיבור, אי אפשר לקרוא את הגיבויים כרגע' : 'לא הצלחתי לקרוא את הגיבויים. כדאי לבדוק את החיבור באפליקציית הנוכחות', 5000); }
+  if (!l.length) return toast('עוד אין גיבוי אוטומטי בגיטהאב', 4000);
+  openSheet(() => `${head('שחזור מהגיבוי האוטומטי')}<p class="note">בוחרים גיבוי. לפני השחזור רואים מה יש בו.</p><div class="actlist">${l.map((x, i) => `<button data-av="${i}">${esc(x.label)} <span>›</span></button>`).join('')}</div>`, {
+    mount(sh) { sh.addEventListener('click', async ev => { const b = ev.target.closest('[data-av]'); if (!b) return; S.restoreMode = ''; openLocked(l[+b.dataset.av].file); }); }
+  });
+}
+async function openLocked(f) {
+  const go = d => { if (!d || !d.cfg || !Array.isArray(d.chat)) return toast('זה לא קובץ גיבוי של האפליקציה', 4000);
+    if (S.restoreMode === 'settings') { S.restoreMode = ''; return applySettings(settingsOf(d)); }
+    confirmRestore(d, {lastModified: Date.parse(f.t)}); };
+  try { go(await Vault.unlock(f)); }
+  catch { askPassword('הגיבוי נעול – סיסמת הנעילה מאפליקציית הנוכחות', false, async pw => { try { go(await Vault.unlock(f, pw)); } catch { toast('סיסמה שגויה (או שהקובץ פגום)', 4000); } }); }
 }
 
 /* ---- Excel export: same layout as the month sheets in the budget workbook ---- */
@@ -2648,6 +2683,7 @@ const ACT = {
   'restore-settings': () => { S.restoreMode = 'settings'; $('#f-restore').click(); },
   'keep-restore': () => restoreKept(),
   backup: () => backupSheet(),
+  autorestore: () => autoRestore(),
   wipe: () => wipeSheet(),
   add: () => { stack.slice().forEach(e => closeSheet(e)); manualSheet(null, ''); },
   manual: el => { if (stack.length && !el.dataset.id) closeSheet(); manualSheet(null, el.dataset.id || ''); },
@@ -2852,7 +2888,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '4.1';
+const APP_VERSION = '4.2';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
@@ -3076,6 +3112,7 @@ addEventListener('pointerdown', shieldOff, true);   // safety net: touching the 
   D = await loadStore();
   migrate(); migrate3(); migrate4(); migrate5(); migrate6();
   if (D) { insS(); lastJSON = JSON.stringify(D); lastSig = undoSig(); }
+  autoStart();
   const sharedNow = new URLSearchParams(location.search).has('shared');
   if (sharedNow) history.replaceState(null, '', location.pathname);
   const s0 = ses.get(), awayTooLong = s0.hiddenAt && Date.now() - s0.hiddenAt >= (L.grace ?? 60) * 1000;

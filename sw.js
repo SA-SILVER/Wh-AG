@@ -3,8 +3,8 @@
 // 2. Receives chats shared from WhatsApp. The shared file is handled here, inside the phone,
 //    and handed to the app; it is never sent anywhere.
 // 3. A new version is downloaded in the background but only takes over when the user taps "update".
-const VERSION = 'kesef-4.1';
-const FILES = ['./', './index.html', './app.js', './insights.js', './styles.css', './fonts.css', './themes.css', './theme-boot.js', './lib/xlsx.full.min.js', './changelog.json', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const VERSION = 'kesef-4.2';
+const FILES = ['./', './index.html', './app.js', './backup.js', './insights.js', './styles.css', './fonts.css', './themes.css', './theme-boot.js', './lib/xlsx.full.min.js', './changelog.json', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, {cache: 'reload'})))));
@@ -14,7 +14,7 @@ self.addEventListener('message', e => { if (e.data === 'skip-waiting') self.skip
 
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k !== VERSION && k !== 'shared') await caches.delete(k);
+    for (const k of await caches.keys()) if (k.startsWith('kesef-') && k !== VERSION) await caches.delete(k);   // other apps share this address
     await self.clients.claim();
   })());
 });
