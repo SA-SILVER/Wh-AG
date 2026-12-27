@@ -116,7 +116,7 @@ def main():
 
         print('undo')
         # a new action (not grouped with the saves just before it, which one undo would also take back)
-        ev("lastTapAt = Date.now(); setOv(D.chat[0].id, {skip: true});")
+        ev("lastTapAt = Date.now(); tapNo++; setOv(D.chat[0].id, {skip: true});")   # tapNo: a real tap starts a new step
         pg.wait_for_timeout(100)
         check('a change offers "ביטול"', pg.locator('#toast .undo').count() == 1)
         ev("undoStep(true)")

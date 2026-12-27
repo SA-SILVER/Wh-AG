@@ -2131,13 +2131,14 @@ function wipeSheet() {
 /* ---- the automatic backup (backup.js): locked copies in the owner's private GitHub repository + a locked file in the downloads ---- */
 const autoOk = () => Vault.state().cls === 'ok';
 function autoStart() {
-  Vault.init({app: 'kesef', name: 'איפה הכסף', lockedFile: true, sig: () => undoSig(),
+  Vault.init({app: 'kesef', name: 'איפה הכסף', lockedFile: true, sig: () => undoSig(), say: t => toast(t, 5000), redraw: () => stack.forEach(e => e.sh.querySelector('[data-auto]') && e.paint()),
+    measure: d => ['chat', 'manual', 'fixed', 'kw'].reduce((n, k) => n + ((d[k] || []).length), ((d.cfg || {}).cats || []).length), shrink: .8,
     get: () => D && (D.chat.length || D.manual.length || D.fixed.length || D.kw.length || D.cfg.cats.length) ? {...D, meta: {...D.meta, backupAt: Date.now()}} : null});
 }
 function autoCard() {
   const s = Vault.state(), c = s.cls === 'ok' ? 'var(--green)' : s.cls === 'bad' ? 'var(--red)' : 'inherit';
-  return `<div class="card" style="padding:12px 14px;margin:6px 0"><b>גיבוי אוטומטי</b><p class="note" style="margin:4px 0 0"><span style="color:${c}">${esc(s.gh)}</span>${Vault.connected() ? `<br>${esc(s.file)}` : ''}</p>
-    ${Vault.connected() ? '' : '<a class="ghost" href="../attendance/" style="display:block;text-align:center;text-decoration:none;color:inherit;margin-top:8px">לחיבור, באפליקציית הנוכחות</a>'}</div>`;
+  return `<div class="card" data-auto style="padding:12px 14px;margin:6px 0"><b>גיבוי אוטומטי</b><p class="note" style="margin:4px 0 0"><span style="color:${c}">${esc(s.gh)}</span>${Vault.connected() ? `<br>${esc(s.file)}` : ''}</p>
+    ${Vault.connected() ? '' : '<a class="ghost" href="../attendance/" style="display:block;text-align:center;text-decoration:none;color:inherit;margin-top:8px">לחיבור, באפליקציית הנוכחות</a>'}${Vault.fileHtml('ghost', 'note')}</div>`;
 }
 async function autoRestore() {
   if (!Vault.connected()) return toast(Vault.state().gh, 6000);
@@ -2888,7 +2889,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '4.2';
+const APP_VERSION = '4.3';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
