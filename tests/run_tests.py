@@ -741,7 +741,7 @@ def main():
         # WhatsApp back from an old backup: a hole in the middle of the chat
         HOLE = "\n".join(CHAT.split("\n")[:2] + ["23/11/2026, 10:00 - שי: 66 סופר"])
         n2 = e(IMP, HOLE); p9.wait_for_timeout(300); check('a chat with a hole: nothing is removed, and it says so', n2 == n1 + 1 and '15 שורות' in p9.locator('#stay-card').inner_text(), (n1, n2))
-       e("stack.slice().forEach(x => closeSheet(x))")
+        e("stack.slice().forEach(x => closeSheet(x))")
         p9.wait_for_timeout(300); n3 = e(IMP, HOLE); check('importing it again: still there, and not asked twice', n3 == n2 and p9.locator('#stay-card').count() == 0, (n2, n3)); e("stack.slice().forEach(x => closeSheet(x))")
         n4 = e(IMP, LONG.replace("20/11/2026, 09:00 - שי: 20 סופר", "20/11/2026, 09:01 - שי: שלום") + "\n" + NEW.split("\n", 1)[1] + "\n23/11/2026, 10:00 - שי: 66 סופר"); check('the lines come back in a full chat: no duplicates', n4 == n3 and e("new Set(D.chat.map(i => i.id)).size") == n4, (n3, n4)); e("stack.slice().forEach(x => closeSheet(x))")
         n5 = e(IMP, "\n".join(x for x in (LONG + "\n" + NEW.split("\n", 1)[1] + "\n23/11/2026, 10:00 - שי: 66 סופר").split("\n") if '15 סופר' not in x)); check('one message deleted in the group: removed as before', n5 == n4 - 1, (n4, n5)); e("stack.slice().forEach(x => closeSheet(x))")
