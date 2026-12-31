@@ -109,7 +109,7 @@ let writing = null, pendingJSON = null, lastJSON = null;
 function wipeStore() {
   try { localStorage.removeItem(KEY); localStorage.removeItem(LOCK_KEY); } catch {}
   pendingJSON = null; lastJSON = null; undoClear();
-  IDB.del('D').catch(() => {}); IDB.del('snap').catch(() => {});
+  IDB.del('D').catch(() => {}); IDB.del('snap').catch(() => {}); IDB.del('gh').catch(() => {}); bkNote = ''; bkLog = null; caches.open(RM_CACHE).then(c => c.delete('./backup-log')).catch(() => {});
 }
 function persist(json) {
   if (useLS) { try { localStorage.setItem(KEY, json); } catch { toast('השמירה בטלפון נכשלה – כדאי ליצור גיבוי עכשיו', 5000); } return; }
@@ -820,7 +820,7 @@ function topBar() {
     <div class="udwrap"><div class="udbar">${undoBar()}</div></div>
   </div>
   ${S.waitingSW ? `<button class="banner" data-act="update" style="background:var(--green-soft)"><span>🆕 יש גרסה חדשה${S.newVersion ? ' (' + esc(S.newVersion.version) + ')' : ''}</span><b>מה חדש ←</b></button>` : ''}
-  <div class="fresh">${li ? `מעודכן לפי ייצוא עד ${li.until ? dShort(li.until.slice(0, 10)) + ' ' + li.until.slice(11) : '—'}` : 'עוד לא יובא צ\'אט'}${D.meta.dirty ? ' · <a href="#" data-act="backup" style="color:var(--pink)">יש שינויים שלא גובו</a>' : ''}</div>`;
+  <div class="fresh">${li ? `מעודכן לפי ייצוא עד ${li.until ? dShort(li.until.slice(0, 10)) + ' ' + li.until.slice(11) : '—'}` : 'עוד לא יובא צ\'אט'}${D.meta.dirty && !bkOk() && !autoOk() ? ' · <a href="#" data-act="backup" style="color:var(--pink)">יש שינויים שלא גובו</a>' : ''}<div id="bk-line">${bkLine()}</div></div>`;
 }
 function navHtml() {
   const n = reviewCount();
@@ -895,6 +895,7 @@ function viewHome() {
   return `<h1 class="hero month">${hero}<button class="shbtn" data-act="share" aria-label="שיתוף או ייצוא של החודש" title="שיתוף">${I.share}</button></h1>
     ${d.closed ? `<div style="text-align:center;margin:-8px 0 12px"><span class="tag ok">✓ מדויק – לפי האקסל (נסגר)</span></div>` : ''}
     ${days >= 7 && !autoOk() && !S.dismissed.has('bk') ? `<button class="banner" data-act="backup" style="background:#FDEAF1"><span>💾 יש שינויים שלא גובו כבר ${days} ימים</span><b>לגבות ←</b></button>` : ''}
+    <div id="bk-banner">${bkBanner()}</div>
     ${staleBanner(cur)}
     ${pAll && !d.closed ? `<button class="banner" data-act="view" data-v="review" data-rv="todo"><span>${d.md.pend ? `${d.md.pend === 1 ? 'שורה אחת' : d.md.pend + ' שורות'} ב${mName(S.month)}${pAll > d.md.pend ? ` (${pAll} בסך הכל)` : ''}` : `${pAll === 1 ? 'שורה אחת' : pAll + ' שורות'} מחודשים אחרים`} עוד בלי סעיף, ולא נספרות</span><b>לסדר ←</b></button>` : ''}
     <div class="stat kpi k2">
@@ -2208,41 +2209,114 @@ function wipeSheet() {
 /* ---- the automatic backup (backup.js): locked copies in the owner's private GitHub repository + a locked file in the downloads ---- */
 const autoOk = () => Vault.state().cls === 'ok';
 function autoStart() {
-  Vault.init({app: 'kesef', name: 'איפה הכסף', lockedFile: true, sig: () => undoSig(), say: t => toast(t, 5000), redraw: () => stack.forEach(e => e.sh.querySelector('[data-auto]') && e.paint()),
+  Vault.init({app: 'kesef', name: 'איפה הכסף', lockedFile: true, onState: () => bkState(), sig: () => undoSig(), say: t => toast(t, 5000), redraw: () => stack.forEach(e => e.sh.querySelector('[data-auto]') && e.paint()),
     measure: d => ['chat', 'manual', 'fixed', 'kw'].reduce((n, k) => n + ((d[k] || []).length), ((d.cfg || {}).cats || []).length), shrink: .8,
     get: () => D && (D.chat.length || D.manual.length || D.fixed.length || D.kw.length || D.cfg.cats.length) ? {...D, meta: {...D.meta, backupAt: Date.now()}} : null});
 }
 function autoCard() {
   const s = Vault.state(), c = s.cls === 'ok' ? 'var(--green)' : s.cls === 'bad' ? 'var(--red)' : 'inherit';
   return `<div class="card" data-auto style="padding:12px 14px;margin:6px 0"><b>גיבוי אוטומטי</b><p class="note" style="margin:4px 0 0"><span style="color:${c}">${esc(s.gh)}</span>${Vault.connected() ? `<br>${esc(s.file)}` : ''}</p>
-    ${Vault.connected() ? '' : '<a class="ghost" href="../attendance/" style="display:block;text-align:center;text-decoration:none;color:inherit;margin-top:8px">לחיבור, באפליקציית הנוכחות</a>'}${Vault.connected() && D ? '<button class="ghost" data-act="bk-check">לבדוק שהגיבוי תקין</button>' : ''}${Vault.fileHtml('ghost', 'note')}</div>`;
+    ${Vault.connected() ? '' : '<a class="ghost" href="../attendance/" style="display:block;text-align:center;text-decoration:none;color:inherit;margin-top:8px">לחיבור, באפליקציית הנוכחות</a>'}${Vault.connected() && D ? bkAutoHtml() + '<button class="ghost" data-act="bk-check">לבדוק עכשיו</button>' : ''}${Vault.fileHtml('ghost', 'note')}</div>`;
 }
-// Opens the two automatic copies for real and compares them with what is in the app now. Reads only.
-const sameSig = d => JSON.stringify(d, function (k, v) { return this === d.meta && UNDO_KEEP.includes(k) ? undefined : v; });
+/* ---- is the backup really fine? checked by itself (check.js): on every opening here, and now and then in the background (sw.js) ----
+   The background check can't read localStorage, so what it needs waits in this app's database on the phone: the connection,
+   and the lock key in a form that can open copies but can't be read out. Removed when the data is wiped or the connection is gone. */
+let bkLog = null, bkNote = '', bkBusy = false, bkTimer = 0;
+async function noteSync() {
+  let c = null, v = {}; try { c = JSON.parse(localStorage.getItem('attendanceSync_v1')); v = JSON.parse(localStorage.getItem('vault-kesef')) || {}; } catch {}
+  const on = D && Vault.connected(), t = on ? JSON.stringify([c.owner, c.repo, c.token, c.key, c.salt, v.dev, v.ghAt]) : 'off';
+  if (t === bkNote) return;
+  bkNote = t;
+  try {
+    if (!on) return await IDB.del('gh');
+    const key = await crypto.subtle.importKey('raw', unb64(c.key), 'AES-GCM', false, ['decrypt']);
+    await IDB.put('gh', {owner: c.owner, repo: c.repo, token: c.token, salt: c.salt, dev: v.dev, at: v.ghAt || 0, key});
+  } catch { bkNote = ''; }
+}
+async function bkLogGet() { try { const x = await (await caches.open(RM_CACHE)).match('./backup-log'); return x ? await x.json() : null; } catch { return null; } }
+async function bkLogPut(l) {
+  bkLog = l;
+  try { await (await caches.open(RM_CACHE)).put('./backup-log', new Response(JSON.stringify(l)));
+    if (swReg && !KCheck.fault(l)) for (const n of await swReg.getNotifications({tag: 'kesef-backup'})) n.close(); } catch {}
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// ask: from the button – may ask to open the file. Returns false when there was nothing to compare with
+async function bkRun(ask) {
+  if (!D || !Vault.connected() || bkBusy) return false;
+  bkBusy = true;
+  try {
+    let g, f = null, want;
+    for (let i = 0; i < 3; i++) {
+      await noteSync(); want = undoSig();
+      let note = await IDB.get('gh');
+      if (ask && !i) f = await KCheck.file(note, want, true);      // first: the browser asks only right after a tap
+      await Vault.now(); for (let k = 0; k < 40 && Vault.state().gh.startsWith('מגבה'); k++) await sleep(500);
+      await noteSync(); note = await IDB.get('gh');
+      if (!D) return false;
+      g = await KCheck.git(note, want); f = await KCheck.file(note, want, false);
+      if (undoSig() === want && !['diff', 'none', 'bad'].includes(g.k)) break;      // something changed meanwhile: once more, with what is there now
+      if (i < 2) {
+        // missing, damaged or behind: the "already sent" mark is cleared, so the next round sends a fresh copy
+        if (['none', 'bad', 'diff'].includes(g.k)) { try { const v = JSON.parse(localStorage.getItem('vault-kesef')) || {}; delete v.ghSig; localStorage.setItem('vault-kesef', JSON.stringify(v)); autoStart(); } catch {} }
+        await sleep(i ? 4000 : 1000);
+      }
+    }
+    if (!D) return false;
+    await bkLogPut(KCheck.merge(await bkLogGet(), g, f));
+    return {git: g, file: f};
+  } catch { return false; } finally { bkBusy = false; bkShow(); }
+}
+// a new result is drawn only where it shows, so it never disturbs what is being done
+function bkShow() {
+  const el = $('#bk-line'); if (el) el.innerHTML = bkLine();
+  const b = $('#bk-banner'); if (b) b.innerHTML = bkBanner();
+  stack.forEach(e => e.sh.querySelector('[data-auto]') && !e.sh.contains(document.activeElement) && e.paint());
+}
+function bkAuto(ms) { clearTimeout(bkTimer); bkTimer = setTimeout(() => bkRun(false), ms); }
+async function bkStart() {
+  bkLog = await bkLogGet(); await noteSync(); bkShow(); bkAuto(4000);
+  try { const reg = await navigator.serviceWorker.ready; if ('periodicSync' in reg && Vault.connected()) await reg.periodicSync.register('kesef-backup', {minInterval: 12 * 36e5}); } catch {}
+}
+let bkAway = 0;
+document.addEventListener('visibilitychange', () => { if (document.hidden) bkAway = Date.now(); else if (D && Date.now() - bkAway > 10 * 6e4) bkAuto(4000); });
+// the fixed file can be opened only after the browser was given permission; once it was, it is checked too
+let bkFileT = 0;
+function bkState() {
+  noteSync();
+  if (bkBusy || !bkLog || !bkLog.file || bkLog.file.k !== 'perm') return;
+  clearTimeout(bkFileT); bkFileT = setTimeout(async () => { if (!D || bkBusy) return; const f = await KCheck.file(await IDB.get('gh'), undoSig(), false); if (f.k !== 'perm') { await bkLogPut(KCheck.merge(await bkLogGet(), null, f)); bkShow(); } }, 1500);
+}
+const bkWhen = t => { const d = new Date(t), h = `${pad(d.getHours())}:${pad(d.getMinutes())}`; return d.toDateString() === new Date().toDateString() ? `היום ${h}` : `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${h}`; };
+const bkOk = () => !!(bkLog && bkLog.git && bkLog.git.k === 'ok' && !KCheck.fault(bkLog) && Date.now() - bkLog.at < 7 * 864e5);
+function bkLine() { return D && Vault.connected() && bkOk() ? `<a href="#" data-act="backup" style="color:var(--green);text-decoration:none">הגיבוי נבדק ותקין · ${bkWhen(bkLog.at)}</a>` : ''; }
+function bkBanner() {
+  if (!D || !bkLog || !Vault.connected() || S.dismissed.has('bkf')) return '';
+  const f = KCheck.fault(bkLog), old = !f && bkLog.at && Date.now() - bkLog.at > 7 * 864e5;
+  const t = f === 'git' ? 'העותק בגיטהאב לא תקין' : f === 'file' ? 'קובץ הגיבוי בטלפון לא תקין' : f === 'diff' ? 'הגיבוי לא מעודכן כבר יותר מיום' : old ? `הגיבוי לא נבדק מאז ${bkWhen(bkLog.at)}, כי לא היה חיבור` : '';
+  return t ? `<button class="banner" data-act="bk-check" style="background:#FDEAF1"><span>⚠ ${t}</span><b>לפרטים ←</b></button>` : '';
+}
+const BK_WHY = {net: 'אין חיבור לאינטרנט, ולכן לא נבדק.', off: 'הגיבוי לא מחובר. מחברים פעם אחת באפליקציית הנוכחות.', auth: 'מפתח הגישה פג או לא תקין. מחברים מחדש באפליקציית הנוכחות.', forbidden: 'למפתח הגישה אין הרשאה למאגר הנתונים. מחברים מחדש באפליקציית הנוכחות.',
+  none: 'לא נמצא עותק של הטלפון הזה.', lock: 'נעול בסיסמה אחרת מזו שבמכשיר.', bad: 'העותק פגום ולא נפתח.', perm: 'לא נבדק, כי הדפדפן עוד לא אישר לפתוח את הקובץ.', nofile: 'עוד לא נבחר קובץ קבוע. בוחרים אותו פעם אחת במסך הגיבוי.', gone: 'הקובץ נמחק או הועבר. צריך לבחור שוב במסך הגיבוי.'};
 async function checkBackup() {
   if (!D) return;
   if (!Vault.connected()) return toast(Vault.state().gh, 6000);
   toast('פותח את הגיבויים ובודק…', 15000);
-  const cnt = x => `${x.chat.length} שורות מהקבוצה, ${(x.manual || []).length} ידניות, ${(x.fixed || []).length} קבועות`;
-  const line = (d, t) => { const same = sameSig(d) === undoSig(); return {ok: same, t: `נפתח בהצלחה. נוצר: ${new Date(t).toLocaleString('he-IL')}.<br>${cnt(d)}.<br><b>${same ? 'זהה בדיוק למה שיש באפליקציה' : 'שונה ממה שיש באפליקציה. כנראה יש שינוי שעוד לא נכנס לגיבוי'}</b>`}; };
-  const good = d => { if (!d || !d.cfg || !Array.isArray(d.chat)) throw new Error('bad'); return d; };
-  let file, git;
-  try {      // the file first: the browser may ask for permission, and only right after a tap
-    const h = await new Promise((res, rej) => { const q = indexedDB.open('vault-files', 1); q.onupgradeneeded = () => q.result.createObjectStore('h'); q.onerror = () => rej(q.error);
-      q.onsuccess = () => { const g = q.result.transaction('h').objectStore('h').get('kesef'); g.onsuccess = () => { q.result.close(); res(g.result); }; g.onerror = () => rej(g.error); }; });
-    if (!h) file = {ok: false, t: 'עוד לא נבחר קובץ קבוע, ולכן אי אפשר לבדוק אותו מכאן. בוחרים אותו פעם אחת במסך הגיבוי.'};
-    else if (h.queryPermission && await h.queryPermission({mode: 'readwrite'}) !== 'granted' && await h.requestPermission({mode: 'readwrite'}) !== 'granted') file = {ok: false, t: 'לא ניתן אישור לקרוא את הקובץ, ולכן הוא לא נבדק.'};
-    else { const f = JSON.parse(await (await h.getFile()).text()); file = line(good(await Vault.unlock(f)), f.t); }
-  } catch (e) { file = {ok: false, t: e && e.name === 'NotFoundError' ? 'הקובץ נמחק או הועבר. צריך לבחור שוב במסך הגיבוי.' : 'הקובץ לא נפתח. כדאי לבחור קובץ חדש במסך הגיבוי.'}; }
-  try {
-    await Vault.now();
-    const l = await Vault.list(), x = l.find(y => y.mine) || l[0];
-    git = x ? line(good(await Vault.unlock(x.file)), x.t) : {ok: false, t: 'לא נמצא עותק בגיטהאב.'};
-  } catch (e) { git = {ok: false, t: e && e.code === 'net' ? 'אין חיבור לאינטרנט, ולכן לא נבדק.' : e && e.code === 'password' ? 'העותק נעול בסיסמה אחרת מזו שבמכשיר.' : 'לא הצלחתי לפתוח את העותק. כדאי לבדוק את החיבור באפליקציית הנוכחות.'}; }
+  for (let i = 0; i < 60 && bkBusy; i++) await sleep(500);
+  const x = await bkRun(true); if (!x) return toast('הבדיקה לא הושלמה. כדאי לנסות שוב', 4000);
   toast('הבדיקה הסתיימה');
-  const box = (n, r) => `<div class="card" style="padding:12px 14px;margin:8px 0;line-height:1.6"><b style="color:var(--${r.ok ? 'green' : 'red'})">${n}: ${r.ok ? 'תקין' : 'לא אושר'}</b><p class="note" style="margin:4px 0 0">${r.t}</p></div>`;
-  openSheet(() => `${head('בדיקת הגיבוי')}<p class="note" style="margin-top:0">עכשיו באפליקציה: ${cnt(D)}.</p>${box('העותק בגיטהאב', git)}${box('הקובץ במכשיר', file)}
+  const cnt = n => `${n[0]} שורות מהקבוצה, ${n[1]} ידניות, ${n[2]} קבועות`;
+  const box = (n, r) => { const ok = r.k === 'ok', mid = ['net', 'perm', 'nofile', 'diff'].includes(r.k);
+    return `<div class="card" style="padding:12px 14px;margin:8px 0;line-height:1.6"><b style="${mid ? '' : `color:var(--${ok ? 'green' : 'red'})`}">${n}: ${ok ? 'תקין' : r.k === 'diff' ? 'נפתח, אבל לא מעודכן' : mid ? 'לא נבדק' : 'לא תקין'}</b><p class="note" style="margin:4px 0 0">${r.n ? `נפתח בהצלחה. נוצר: ${new Date(r.t).toLocaleString('he-IL')}.<br>${cnt(r.n)}.<br><b>${ok ? 'זהה בדיוק למה שיש באפליקציה' : 'שונה ממה שיש באפליקציה. כנראה יש שינוי שעוד לא נכנס לגיבוי'}</b>` : BK_WHY[r.k] || BK_WHY.bad}</p></div>`; };
+  openSheet(() => `${head('בדיקת הגיבוי')}<p class="note" style="margin-top:0">עכשיו באפליקציה: ${cnt([D.chat.length, D.manual.length, D.fixed.length])}.</p>${box('העותק בגיטהאב', x.git)}${box('הקובץ במכשיר', x.file)}
     <p class="note">הגיבויים לא תלויים בווטסאפ. גם אם הקבוצה נעלמת, מה שכבר יובא נשאר באפליקציה ובהם. מה שנכתב בקבוצה ועוד לא יובא לא נמצא כאן.</p>`);
+}
+// in the backup window: what is checked by itself, and whether a fault can reach the phone's notifications
+function bkAutoHtml() {
+  if (!D || !Vault.connected()) return '';
+  const l = bkLog || {}, can = 'Notification' in window && 'periodicSync' in ServiceWorkerRegistration.prototype, ok = can && Notification.permission === 'granted';
+  const file = l.file ? l.file.k === 'ok' ? 'תקין' : l.file.k === 'perm' ? 'ייבדק אחרי אישור בדפדפן' : l.file.k === 'diff' ? 'יתעדכן בשינוי הבא' : l.file.k === 'nofile' ? 'עוד לא נבחר' : 'לא תקין' : '';
+  return `<p class="note" id="bk-auto" style="margin:8px 0 0"><b>בדיקה אוטומטית:</b> בכל פתיחה של האפליקציה.${l.at ? `<br>נבדק לאחרונה: ${bkWhen(l.at)}. העותק בגיטהאב: ${l.git.k === 'ok' ? 'תקין' : l.git.k === 'diff' ? 'עוד לא מעודכן' : '<b style="color:var(--red)">לא תקין</b>'}${file ? `. הקובץ: ${file}` : ''}.` : ''}
+    <br>${!can ? 'כשהאפליקציה סגורה: הדפדפן הזה לא יודע לבדוק ברקע.' : l.bg ? `כשהאפליקציה סגורה: הטלפון בדק לאחרונה ${bkWhen(l.bg)}.` : 'כשהאפליקציה סגורה: הטלפון עוד לא בדק ברקע.'}${can && !ok ? ' כדי לקבל התראה על תקלה צריך לאשר התראות.' : ''}</p>${can && Notification.permission === 'default' ? '<button class="ghost" data-act="bk-notif">לאשר התראה על תקלה בגיבוי</button>' : ''}`;
 }
 async function autoRestore() {
   if (!Vault.connected()) return toast(Vault.state().gh, 6000);
@@ -2851,6 +2925,7 @@ const ACT = {
   },
   remind: () => remindSheet(),
   'bk-check': () => checkBackup(),
+  'bk-notif': async () => { const p = await Notification.requestPermission(); toast(p === 'granted' ? 'מעכשיו תגיע התראה אם יש תקלה בגיבוי' : 'בלי אישור לא תגיע התראה על תקלה', 4000); refreshSheets(); bkShow(); },
   settings: () => settingsSheet(),
   themes: () => themeSheet(),
   settheme: el => {
@@ -3000,7 +3075,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '4.5';
+const APP_VERSION = '4.6';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
@@ -3054,7 +3129,7 @@ async function checkUpdate(auto) {
 }
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then(reg => { swReg = reg; watchUpdate(reg); if (rmGet().on) remindRegister().catch(() => {}); if (IS_RELOAD) checkUpdate(true); }).catch(() => {});
-  navigator.serviceWorker.addEventListener('message', ev => { if (ev.data === 'open-stale' && D && !stack.length) staleSheet(); });
+  navigator.serviceWorker.addEventListener('message', ev => { if (!D || stack.length) return; if (ev.data === 'open-stale') staleSheet(); if (ev.data === 'open-backup') backupSheet(); });
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (S.updating && !reloading) { reloading = true; location.reload(); } });
 }
 /* =============== app lock: 4-digit code + fingerprint =============== */
@@ -3228,9 +3303,10 @@ addEventListener('pointerdown', shieldOff, true);   // safety net: touching the 
   autoStart();
   const sharedNow = new URLSearchParams(location.search).has('shared');
   const staleNow = !sharedNow && new URLSearchParams(location.search).has('stale');      // opened from the reminder
-  if (sharedNow || staleNow) history.replaceState(null, '', location.pathname);
-  remindSync();
-  const after = () => { render(); if (sharedNow) importPendingShare(); else if (staleNow && D) staleSheet(); };
+  const bkOpen = !sharedNow && new URLSearchParams(location.search).has('backup');
+  if (sharedNow || staleNow || bkOpen) history.replaceState(null, '', location.pathname);
+  remindSync(); bkStart();
+  const after = () => { render(); if (sharedNow) importPendingShare(); else if (staleNow && D) staleSheet(); else if (bkOpen && D) backupSheet(); };
   const s0 = ses.get(), awayTooLong = s0.hiddenAt && Date.now() - s0.hiddenAt >= (L.grace ?? 60) * 1000;
   if (IS_RELOAD && s0.ok && !awayTooLong) { ses.set({ok: true}); after(); }
   else requireUnlock(after);

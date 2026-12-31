@@ -747,13 +747,13 @@ def main():
         n5 = e(IMP, "\n".join(x for x in (LONG + "\n" + NEW.split("\n", 1)[1] + "\n23/11/2026, 10:00 - שי: 66 סופר").split("\n") if '15 סופר' not in x)); check('one message deleted in the group: removed as before', n5 == n4 - 1, (n4, n5)); e("stack.slice().forEach(x => closeSheet(x))")
         # backup check: no file chosen, then a damaged and a good one (a real handle, from the browser's private folder)
         e("checkBackup()"); wait_js(p9, "!!document.querySelector('.sheet') && document.querySelector('.sheet').innerText.includes('בדיקת הגיבוי')"); tx = p9.locator('.sheet').last.inner_text()
-        check('backup check: the GitHub copy is opened and is identical; no file is said plainly', 'העותק בגיטהאב: תקין' in tx and 'זהה בדיוק' in tx and 'הקובץ במכשיר: לא אושר' in tx and 'עוד לא נבחר' in tx, tx)
+        check('backup check: the GitHub copy is opened and is identical; no file is said plainly', 'העותק בגיטהאב: תקין' in tx and 'זהה בדיוק' in tx and 'הקובץ במכשיר: לא נבדק' in tx and 'עוד לא נבחר' in tx, tx)
         check('the copy in GitHub is not readable', store and all('סופר' not in v and '"amount"' not in v for v in store.values()))
         PUT9 = """async good => { const r = await navigator.storage.getDirectory(), h = await r.getFileHandle('g.json', {create: true}), w = await h.createWritable(); await w.write(good ? good : '{'); await w.close();
             const db = await new Promise(res => { const q = indexedDB.open('vault-files', 1); q.onsuccess = () => res(q.result); }); await new Promise(res => { const t = db.transaction('h', 'readwrite'); t.objectStore('h').put(h, 'kesef'); t.oncomplete = res; }); db.close(); }"""
         def bk():
             e("stack.slice().forEach(x => closeSheet(x))"); p9.wait_for_timeout(300); e("checkBackup()"); wait_js(p9, "!!document.querySelector('.sheet') && document.querySelector('.sheet').innerText.includes('בדיקת הגיבוי')"); return p9.locator('.sheet').last.inner_text()
-        e(PUT9, ''); tx = bk(); check('a damaged file is reported', 'הקובץ במכשיר: לא אושר' in tx and 'לא נפתח' in tx, tx)
+        e(PUT9, ''); tx = bk(); check('a damaged file is reported', 'הקובץ במכשיר: לא תקין' in tx and 'פגום' in tx, tx)
         e(PUT9, list(store.values())[0]); tx = bk(); check('a good file: both copies are fine', tx.count('תקין') == 2, tx); p9.wait_for_timeout(300);
         # everything on the phone is gone, and comes back from GitHub
         want = e("undoSig()"); e("(() => { stack.slice().forEach(x => closeSheet(x)); wipeStore(); D = null; render(); })()"); p9.wait_for_timeout(300); p9.reload(); wait_js(p9, 'typeof render === "function" && !!document.querySelector("[data-act=autorestore]")')
@@ -774,6 +774,33 @@ def main():
         e("caches.open('remind-kesef').then(c => c.put('./remind-log', new Response('{}')))"); fire(); check('…and again later', len(notes()) == 1); age(0); p9.wait_for_timeout(300); check('an import takes the notification away', notes() == [], notes())
         e("stack.slice().forEach(x => closeSheet(x))"); p9.wait_for_timeout(300); e("remindSheet()"); wait_js(p9, "!!document.querySelector('#rm-state')"); print('   state:', p9.locator('#rm-state').inner_text())
         check('nothing is wider than the screen', e("document.documentElement.scrollWidth") <= 360)
+        # the backup is checked by itself
+        def fireb(): cdp.send('ServiceWorker.dispatchPeriodicSyncEvent', {'origin': org, 'registrationId': regs[-1]['registrationId'], 'tag': 'kesef-backup'}); p9.wait_for_timeout(1500)
+        log9 = lambda: e("bkLogGet()")
+        e("caches.open('remind-kesef').then(c => c.delete('./backup-log'))"); p9.reload(); wait_js(p9, "typeof bkLog !== 'undefined' && !!bkLog && !!bkLog.at", 300)
+        check('on opening: checked without a tap, and said on the home screen', log9()['git']['k'] == 'ok' and 'הגיבוי נבדק ותקין' in p9.locator('#bk-line').inner_text() and p9.locator('#bk-banner button').count() == 0, log9())
+        check('…and it does not say at the same time that there are changes without a backup', 'שלא גובו' not in p9.locator('.fresh').inner_text())
+
+        fireb(); l9 = log9(); check('in the background: checked, all is well, no notification', l9['git']['k'] == 'ok' and l9.get('bg') and notes() == [], (l9, notes()))
+        keyx = e("IDB.get('gh').then(async g => { try { await crypto.subtle.exportKey('raw', g.key); return 'read'; } catch { return 'closed'; } })"); check('the lock key kept for the background check cannot be read out', keyx == 'closed')
+        good = dict(store); p9.goto('about:blank')      # the app is closed
+        p9.goto(org + '/version.json'); notes = lambda: e("navigator.serviceWorker.getRegistration('/').then(r => r.getNotifications()).then(l => l.map(n => n.body))")
+        for k9 in store: store[k9] = store[k9][:-40] + '"}'
+        fireb(); check('a damaged copy: a notification while the app is closed', notes() == ['הגיבוי בגיטהאב לא תקין. לחיצה פותחת את הפרטים'], notes())
+        fireb(); check('…once a day, not every time', len(notes()) == 1)
+        for k9 in list(store): del store[k9]
+        e("navigator.serviceWorker.getRegistration('/').then(r => r.getNotifications()).then(l => l.forEach(n => n.close()))"); e("caches.open('remind-kesef').then(c => c.delete('./backup-log'))"); fireb(); check('no copy at all: a notification', len(notes()) == 1, notes())
+        p9.goto(url + '?backup=1'); wait_js(p9, "!!document.querySelector('#bk-auto')"); wait_js(p9, "!!document.querySelector('#bk-banner button')"); check('opening from it: the backup window, and a red line at home', 'לא תקין' in p9.locator('#bk-banner').inner_text(), p9.locator('#bk-banner').inner_text())
+        p9.wait_for_timeout(300);
+        e("bkRun(false)"); wait_js(p9, "bkOk()", 300); p9.wait_for_timeout(300); check('a missing copy is made again by itself', len(store) == 1, list(store)); check('…and is not readable', all('סופר' not in v for v in store.values())); check('fixed: the warning and the notification go away', p9.locator('#bk-banner button').count() == 0 and notes() == [], notes())
+        for k9 in store: store[k9] = store[k9][:-40] + '"}'
+        e("bkRun(false)"); p9.wait_for_timeout(500); wait_js(p9, "!bkBusy", 300); check('a damaged copy is replaced by itself', log9()['git']['k'] == 'ok', log9()); good = dict(store)
+        # an expired key, and no connection
+        e("setOv(D.chat[0].id, {amount: 321})"); ctx9.unroute('https://api.github.com/**'); ctx9.route('https://api.github.com/**', lambda r: r.abort()); a9 = log9()['at']; fireb(); l9 = log9(); check('no connection: no alarm, the last real result stays', l9['git']['k'] == 'ok' and l9['at'] == a9 and notes() == [], l9)
+        ctx9.unroute('https://api.github.com/**'); ctx9.route('https://api.github.com/**', gh); e("Vault.now()"); p9.wait_for_timeout(500)
+        ctx9.unroute('https://api.github.com/**'); ctx9.route('https://api.github.com/**', lambda r: r.fulfill(status=401, json={})); fireb(); check('an expired access key: a notification', len(notes()) == 1 and log9()['git']['k'] == 'auth', log9())
+        ctx9.unroute('https://api.github.com/**'); ctx9.route('https://api.github.com/**', gh); e("bkRun(false)"); p9.wait_for_timeout(1500); store.clear(); store.update(good); fireb(); check('a copy that is behind: no alarm on the first day', log9()['git']['k'] == 'diff' and notes() == [], log9())
+        e("bkLogGet().then(l => caches.open('remind-kesef').then(c => c.put('./backup-log', new Response(JSON.stringify({...l, diffAt: Date.now() - 864e5})))))"); fireb(); check('…but it is told after a day', notes() == ['הגיבוי לא מעודכן כבר יותר מיום. כדאי לפתוח את האפליקציה'], notes())
         p9.goto(url + '?stale=1'); wait_js(p9, "!!document.querySelector('.sheet')"); check('a tap on the reminder opens the export steps', 'ייצוא צ\'אט' in p9.locator('.sheet').inner_text())
         check('lost group, backup check, reminder: no script errors', not e9, e9[:3]); b9.close()
 

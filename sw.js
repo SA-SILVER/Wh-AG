@@ -3,9 +3,11 @@
 // 2. Receives chats shared from WhatsApp. The shared file is handled here, inside the phone,
 //    and handed to the app; it is never sent anywhere.
 // 3. Reminds, by a phone notification, when nothing was imported from the group for a few days. Checked inside the phone.
-// 4. A new version is downloaded in the background but only takes over when the user taps "update".
-const VERSION = 'kesef-4.5';
-const FILES = ['./', './index.html', './app.js', './backup.js', './insights.js', './styles.css', './fonts.css', './themes.css', './theme-boot.js', './lib/xlsx.full.min.js', './changelog.json', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+// 4. Checks now and then that the locked backup is there, opens, and matches the data; a notification only when it doesn't.
+// 5. A new version is downloaded in the background but only takes over when the user taps "update".
+const VERSION = 'kesef-4.6';
+importScripts('./check.js');
+const FILES = ['./', './index.html', './app.js', './backup.js', './check.js', './insights.js', './styles.css', './fonts.css', './themes.css', './theme-boot.js', './lib/xlsx.full.min.js', './changelog.json', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, {cache: 'reload'})))));
@@ -59,12 +61,30 @@ async function remind() {
   }
   await c.put('./remind-log', new Response(JSON.stringify(log)));
 }
-self.addEventListener('periodicsync', e => { if (e.tag === 'kesef-remind') e.waitUntil(remind()); });
+// Reads the data and the connection kept in this app's database, opens the backup inside the phone and compares.
+async function backupCheck() {
+  const c = await caches.open('remind-kesef'), now = Date.now();
+  let log = null; try { const r = await c.match('./backup-log'); log = r ? await r.json() : null; } catch {}
+  const [json, note] = [await KCheck.idb('kesef-data', 'kv', 'D'), await KCheck.idb('kesef-data', 'kv', 'gh')];
+  if (!json || !note) return;
+  const want = KCheck.sig(JSON.parse(json)), l = KCheck.merge(log, await KCheck.git(note, want), await KCheck.file(note, want, false), true), f = KCheck.fault(l);
+  if (f && !(l.shown && now - l.shown < 20 * 36e5)) {
+    const h = new Date().getHours(), night = h >= 22 || h < 7;
+    try {
+      await self.registration.showNotification('איפה הכסף', {tag: 'kesef-backup', renotify: !night, silent: night, lang: 'he', dir: 'rtl', icon: 'icon-192.png',
+        body: f === 'diff' ? 'הגיבוי לא מעודכן כבר יותר מיום. כדאי לפתוח את האפליקציה' : f === 'file' ? 'קובץ הגיבוי בטלפון לא תקין. לחיצה פותחת את הפרטים' : 'הגיבוי בגיטהאב לא תקין. לחיצה פותחת את הפרטים'});
+      l.shown = now;
+    } catch { /* notifications are blocked: it is shown in the app on the next opening */ }
+  }
+  await c.put('./backup-log', new Response(JSON.stringify(l)));
+}
+self.addEventListener('periodicsync', e => { if (e.tag === 'kesef-remind') e.waitUntil(remind()); if (e.tag === 'kesef-backup') e.waitUntil(backupCheck()); });
 self.addEventListener('notificationclick', e => {
+  const bk = e.notification.tag === 'kesef-backup';
   e.notification.close();
   e.waitUntil((async () => {
     const w = (await self.clients.matchAll({type: 'window'})).find(x => x.url.startsWith(self.registration.scope));      // other apps share this address
-    if (w) { try { await w.focus(); w.postMessage('open-stale'); return; } catch {} }
-    await self.clients.openWindow('./?stale=1');
+    if (w) { try { await w.focus(); w.postMessage(bk ? 'open-backup' : 'open-stale'); return; } catch {} }
+    await self.clients.openWindow(bk ? './?backup=1' : './?stale=1');
   })());
 });
