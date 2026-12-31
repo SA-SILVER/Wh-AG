@@ -150,6 +150,7 @@ function save(dirty = true, opts = {}) {
   lastJSON = json; lastSig = sig;
   persist(json);
   Vault.changed();
+  remindSync();
 }
 function offerUndo() {
   if (!HIST.back.length) return;
@@ -165,7 +166,7 @@ function undoStep(back) {
   for (const k of UNDO_KEEP) if (now.meta[k] === undefined) delete D.meta[k]; else D.meta[k] = now.meta[k];
   if (!D.meta.dirty) D.meta.dirtySince = Date.now();
   D.meta.dirty = true; HIST.tap = -1;
-  cacheClear(); lastJSON = JSON.stringify(D); lastSig = undoSig(); persist(lastJSON);
+  cacheClear(); lastJSON = JSON.stringify(D); lastSig = undoSig(); persist(lastJSON); remindSync();
   // a form that is open still holds the data from before the step, so it is closed; windows that only show data are drawn again
   const a = document.activeElement; if (a && a !== document.body) a.blur();
   stack.slice().reverse().forEach(e => { if (!e.opts.live) closeSheet(e); });
@@ -619,7 +620,7 @@ function parseChat(text) {
     order = b && !a ? 'md' : 'dm';
   }
   const items = [], senders = new Set(), seen = {}, addedPays = [];
-  let cur = null;
+  let cur = null, first = '';
   for (const raw of lines) {
     let t = cleanLine(raw); if (!t) continue;
     let msg = t;
@@ -630,6 +631,7 @@ function parseChat(text) {
       y = +y; if (y < 100) y += 2000;
       if (d < 1 || d > 31 || mo < 1 || mo > 12) { cur = null; continue; }
       let H = +hh; if (ap) { const pm = /p|אחה/i.test(ap); H = H % 12 + (pm ? 12 : 0); }
+      if (!first) first = `${y}-${pad(mo)}-${pad(d)}T${pad(H)}:${pad(+mi)}`;      // where the file begins, system lines included
       const ci = rest.indexOf(': ');
       if (ci < 0 && !rest.endsWith(':')) { cur = null; continue; }           // system line (no sender)
       const sender = rest.slice(0, ci < 0 ? rest.length - 1 : ci).trim();
@@ -672,7 +674,7 @@ function parseChat(text) {
   // only so that a refund arriving after the start still comes off that expense's section
   const preFrom = new Date(Date.parse(D.cfg.start) - 365 * 864e5).toISOString().slice(0, 10);
   const pre = items.filter(i => i.date < D.cfg.start && i.date >= preFrom && i.refundExp && !i.incoming);
-  return {items: items.filter(i => i.date >= D.cfg.start), allItems: items, all: items.length, order, senders: [...senders], addedPays, pre, preSeen: items.some(i => i.date < D.cfg.start)};
+  return {items: items.filter(i => i.date >= D.cfg.start), allItems: items, all: items.length, order, senders: [...senders], addedPays, first, pre, preSeen: items.some(i => i.date < D.cfg.start)};
 }
 async function readChatFile(file) {
   const u8 = new Uint8Array(await file.arrayBuffer());
@@ -717,17 +719,25 @@ function keepIds(items) {
   }
   return out;
 }
-function mergeChat(items) {
+// Lines that are in the app but no longer in the file: one to three are messages that were deleted in the group, and they go.
+// More than that usually means that the chat itself was lost (a new group, WhatsApp brought back from an old backup),
+// so they stay, are marked, and the user decides. The file is only compared from its own first message on.
+const STAY_MIN = 4;
+function mergeChat(items, first = '') {
   items.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
-  if (!items.length) return {add: 0, del: 0, keep: D.chat.length};
+  if (!items.length) return {add: 0, del: 0, keep: D.chat.length, stay: []};
   const kept0 = keepIds(items);
-  const min = items[0].date, upTo = tKey(items[items.length - 1]), newIds = new Set(items.map(i => i.id)), oldIds = new Set(D.chat.map(i => i.id));
-  const kept = D.chat.filter(o => o.date < min);
+  const day = items[0].date + 'T00:00', min = first > day ? first : day, upTo = tKey(items[items.length - 1]), newIds = new Set(items.map(i => i.id)), oldIds = new Set(D.chat.map(i => i.id));
+  const kept = D.chat.filter(o => tKey(o) < min && !newIds.has(o.id));
   const after = D.chat.filter(o => tKey(o) > upTo && !newIds.has(o.id));
-  const del = D.chat.filter(o => o.date >= min && tKey(o) <= upTo && !newIds.has(o.id)).length;
+  const gone = D.chat.filter(o => tKey(o) >= min && tKey(o) <= upTo && !newIds.has(o.id));
+  const lost = gone.filter(o => !o.stay), many = lost.length >= STAY_MIN;
+  const stay = gone.filter(o => o.stay || many);
+  for (const o of stay) o.stay = 1;
   const add = items.filter(i => !oldIds.has(i.id)).length;
   D.chat = [...kept, ...items, ...after];
-  return {add, del, kept: kept.length, renamed: kept0.renamed, edited: kept0.edited};
+  if (stay.length) D.chat = [...D.chat, ...stay].sort((a, b) => tKey(a).localeCompare(tKey(b)));
+  return {add, del: many ? 0 : lost.length, stay: many ? lost.map(o => o.id) : [], kept: kept.length, renamed: kept0.renamed, edited: kept0.edited};
 }
 async function importFile(file, fromShare) {
   if (!file) return;
@@ -737,7 +747,8 @@ async function importFile(file, fromShare) {
   const r = parseChat(text);
   if (!r.all) { toast('לא נמצאו בקובץ הודעות עם סכום. האם זה ייצוא צ\'אט של ווטסאפ?', 5000); return; }
   const before = pendingChat().length;
-  const m = mergeChat(r.items);
+  const m = mergeChat(r.items, r.first);
+  S.stay = m.stay;
   if (r.preSeen) D.rfPre = r.pre;
   // the whole history, for "הצעת מילות מפתח": in memory only – never saved, gone when the app closes
   S.hist = {items: r.allItems, from: r.allItems.length ? r.allItems[0].date : '', to: r.allItems.length ? r.allItems[r.allItems.length - 1].date : ''};
@@ -758,6 +769,7 @@ async function importFile(file, fromShare) {
     ${rTied || rAsk ? `<p class="note">↩︎ ${rTied ? `${rTied === 1 ? 'החזר אחד חובר' : rTied + ' החזרים חוברו'} להוצאות שחיכו להם וירדו מהן כמינוס.` : ''}${rAsk ? ` ${rAsk === 1 ? 'החזר אחד מחכה' : rAsk + ' החזרים מחכים'} לבחירה – על איזו הוצאה.` : ''}</p>` : ''}
     ${r.addedPays.length ? `<p class="note">אמצעי תשלום חדשים שזוהו: <b>${r.addedPays.map(esc).join(', ')}</b></p>` : ''}
     ${r.senders.length ? `<p class="note">שולחים: ${r.senders.map(s => `${esc(s)} ← <b>${esc(senderToPerson(s))}</b>`).join(' · ')}</p>` : ''}
+    ${m.stay.length ? `<div class="card" id="stay-card" style="padding:12px 14px;margin:8px 0;line-height:1.6"><b>${m.stay.length} שורות כבר לא מופיעות בקבוצה, ונשארו באפליקציה</b><p class="note" style="margin:4px 0 0">זה קורה כשהקבוצה נפתחה מחדש, או כשווטסאפ שוחזר מגיבוי ישן. שום דבר לא נמחק. אם מחקת אותן בכוונה, אפשר להסיר אותן גם כאן.</p><button class="ghost" data-act="stay-del">להסיר את ${m.stay.length} השורות</button></div>` : ''}
     <div class="banner" style="background:var(--blue-soft)"><span>${fromShare ? '🔒 הצ\'אט נקלט ישר מווטסאפ – שום קובץ לא נשמר בטלפון, ואין מה למחוק.' : '🔒 קובץ הייצוא נשאר בתיקיית ההורדות ומכיל את כל השיחה. אפשר למחוק אותו עכשיו – הנתונים כבר באפליקציה.'}</span></div>
     ${pend || rAsk ? `<button class="primary" data-act="go-review">${pend ? `לבחירת סעיפים (${pend + rAsk})` : `לבחירת הוצאה להחזר (${rAsk})`}</button>` : '<button class="primary" data-act="close">מעולה</button>'}
     ${kwN ? `<button class="ghost" data-act="kwsug">💡 הצעת מילות מפתח מכל ההיסטוריה (${kwN})</button>` : ''}`);
@@ -772,6 +784,7 @@ function render() {
   cacheClear();
   const app = $('#app'), nav = $('#nav');
   if (!D) {
+    remindSync();
     nav.hidden = true;
     if (S.keep === undefined) { S.keep = null; keepInfo().then(k => { S.keep = k; if (k && !D) render(); }); }
     app.innerHTML = `<div class="empty" style="padding-top:70px">${I.flower}<h2>איפה <span class="script">הכסף</span></h2>
@@ -913,6 +926,69 @@ function staleBanner(cur) {
   const a = importAge();
   if (a !== null && a < 3) return '';
   return `<button class="banner stale" data-act="stale"><span>💬 ${a === null ? 'עוד לא יובא צ\'אט מהקבוצה' : `הייבוא האחרון מהקבוצה היה לפני ${a} ימים – המספרים לא כוללים את מה שנכתב מאז`}</span><b>לעדכן ←</b></button>`;
+}
+/* ---- a phone notification when nothing was imported for a few days ----
+   The check runs in sw.js, inside the phone, when Android lets it (installed app only, about twice a day at most).
+   It needs one thing only: when the last import was. That is kept in a small cache of its own; no amounts, nothing sent. */
+const RM_KEY = 'kesef-remind', RM_CACHE = 'remind-kesef', RM_TAG = 'kesef-remind', RM_DAYS = [2, 3, 7];
+const rmGet = () => { try { const x = JSON.parse(localStorage.getItem(RM_KEY)) || {}; return {on: !!x.on, days: RM_DAYS.includes(x.days) ? x.days : 3, since: +x.since || 0}; } catch { return {on: false, days: 3, since: 0}; } };
+let rmLast = '';
+async function remindSync() {
+  if (!('caches' in window)) return;
+  const r = rmGet(), at = D && D.meta.lastImport ? D.meta.lastImport.at || 0 : 0, t = JSON.stringify({on: r.on, days: r.days, at});
+  if (t === rmLast) return;
+  rmLast = t;
+  try {
+    await (await caches.open(RM_CACHE)).put('./remind', new Response(t));
+    if (swReg && (!r.on || Date.now() - at < r.days * 864e5)) for (const n of await swReg.getNotifications({tag: RM_TAG})) n.close();
+  } catch { rmLast = ''; }
+}
+async function remindRegister() {
+  const reg = await navigator.serviceWorker.ready;
+  if (!('periodicSync' in reg)) return 'none';
+  try { await reg.periodicSync.register(RM_TAG, {minInterval: 12 * 36e5}); return 'ok'; } catch { return 'blocked'; }
+}
+async function remindSheet() {
+  let bg = '', log = {};
+  const look = async () => {
+    const has = 'Notification' in window && 'serviceWorker' in navigator;
+    try { bg = !has ? 'none' : rmGet().on ? await remindRegister() : 'periodicSync' in (await navigator.serviceWorker.ready) ? 'ok' : 'none'; } catch { bg = 'none'; }
+    try { const x = await (await caches.open(RM_CACHE)).match('./remind-log'); log = x ? await x.json() : {}; } catch { log = {}; }
+  };
+  await look();
+  const at = t => { const d = new Date(t); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const state = () => {
+    const r = rmGet(), red = t => `<span style="color:var(--red)">${t}</span>`;
+    if (bg === 'none') return red('הדפדפן הזה לא יודע לבדוק ברקע, ולכן לא תגיע התראה. בתוך האפליקציה עדיין מופיעה תזכורת.');
+    if (!r.on) return 'כבויה.';
+    if (Notification.permission !== 'granted') return red('ההתראות של האפליקציה חסומות בטלפון. לחיצה ארוכה על הסמל שלה, פרטי אפליקציה, התראות, ולאשר.');
+    if (bg === 'blocked') return red('הטלפון לא אישר בדיקה ברקע. זה עובד רק כשהאפליקציה מותקנת ונפתחת מהסמל שלה, ולא מתוך הדפדפן.');
+    if (log.checked && log.checked > r.since) return Date.now() - log.checked > 4 * 864e5 ? red(`הטלפון לא בדק ברקע מאז ${at(log.checked)}, ולכן אולי לא תגיע התראה.`) : `<span style="color:var(--green)">פועלת. הטלפון בדק לאחרונה: ${at(log.checked)}.</span>`;
+    return Date.now() - r.since > 4 * 864e5 ? red('הופעלה, אבל הטלפון עוד לא בדק ברקע אפילו פעם אחת. כנראה שלא תגיע התראה.') : 'הופעלה. הטלפון עוד לא בדק ברקע. הבדיקה הראשונה יכולה לקחת יום או יומיים.';
+  };
+  openSheet(() => { const r = rmGet(); return `${head('תזכורת לייצוא מהקבוצה')}
+    <p class="note" style="margin-top:0">התראה בטלפון כשעברו כמה ימים בלי ייבוא מהקבוצה. היא חוזרת לכל היותר פעם ביום, ונפסקת אחרי ייבוא. אין בה סכומים.</p>
+    <div class="card" id="rm-state" style="padding:12px 14px;margin:6px 0;line-height:1.6">${state()}</div>
+    ${r.on ? `<label class="field"><span>להזכיר אחרי</span><select class="inp" id="rm-days">${RM_DAYS.map(d => `<option value="${d}" ${d === r.days ? 'selected' : ''}>${d === 2 ? 'יומיים' : d === 7 ? 'שבוע' : d + ' ימים'}</option>`).join('')}</select></label>
+      <button class="ghost" id="rm-test">התראת בדיקה</button><button class="ghost" id="rm-off" style="color:var(--muted)">כיבוי התזכורת</button>`
+      : bg === 'none' ? '' : '<button class="primary" id="rm-on">הפעלת התזכורת</button>'}
+    <p class="note">את שעת הבדיקה קובע הטלפון, ולכן ההתראה יכולה להגיע גם יום מאוחר יותר. ככל שפותחים את האפליקציה יותר, הבדיקות תכופות יותר.</p>`; }, {
+    mount(sh, e) {
+      const set = async x => { try { localStorage.setItem(RM_KEY, JSON.stringify({...rmGet(), ...x})); } catch {} await remindSync(); await look(); e.paint(); refreshSheets(); };
+      sh.addEventListener('change', ev => { if (ev.target.id === 'rm-days') set({days: +ev.target.value}).then(() => toast('נשמר')); });
+      sh.addEventListener('click', async ev => {
+        if (ev.target.closest('#rm-on')) {
+          if (await Notification.requestPermission() !== 'granted') toast('בלי אישור להתראות התזכורת לא תופיע', 5000);
+          return set({on: true, since: Date.now()});
+        }
+        if (ev.target.closest('#rm-off')) { try { await (await navigator.serviceWorker.ready).periodicSync.unregister(RM_TAG); } catch {} return set({on: false}); }
+        if (ev.target.closest('#rm-test')) {
+          try { await (await navigator.serviceWorker.ready).showNotification('איפה הכסף', {tag: 'kesef-test', body: 'כך תיראה התזכורת לייצא את הקבוצה', icon: 'icon-192.png', lang: 'he', dir: 'rtl'}); toast('נשלחה התראת בדיקה'); }
+          catch { toast('ההתראה לא נשלחה: ההתראות חסומות בטלפון', 5000); }
+        }
+      });
+    }
+  });
 }
 function staleSheet() {
   openSheet(() => `${head('לעדכן מהקבוצה')}
@@ -1641,6 +1717,7 @@ function settingsSheet() {
     <div class="actlist">
       <button data-act="sync">חיבור לאקסל (ייצוא וטעינה) <span>›</span></button>
       <button data-act="import">ייבוא ידני של צ'אט מווטסאפ <span class="v">${D.meta.lastImport ? new Date(D.meta.lastImport.at).toLocaleDateString('he-IL') : '—'}</span></button>
+      <button data-act="remind">תזכורת לייצוא מהקבוצה <span class="v">${rmGet().on ? (rmGet().days === 2 ? 'אחרי יומיים' : rmGet().days === 7 ? 'אחרי שבוע' : 'אחרי 3 ימים') : 'כבויה'}</span></button>
       <button data-act="importset">הגדרות ייבוא <span>›</span></button>
       <button data-act="guide">איך כותבים בקבוצה <span>›</span></button>
     </div>
@@ -2138,7 +2215,34 @@ function autoStart() {
 function autoCard() {
   const s = Vault.state(), c = s.cls === 'ok' ? 'var(--green)' : s.cls === 'bad' ? 'var(--red)' : 'inherit';
   return `<div class="card" data-auto style="padding:12px 14px;margin:6px 0"><b>גיבוי אוטומטי</b><p class="note" style="margin:4px 0 0"><span style="color:${c}">${esc(s.gh)}</span>${Vault.connected() ? `<br>${esc(s.file)}` : ''}</p>
-    ${Vault.connected() ? '' : '<a class="ghost" href="../attendance/" style="display:block;text-align:center;text-decoration:none;color:inherit;margin-top:8px">לחיבור, באפליקציית הנוכחות</a>'}${Vault.fileHtml('ghost', 'note')}</div>`;
+    ${Vault.connected() ? '' : '<a class="ghost" href="../attendance/" style="display:block;text-align:center;text-decoration:none;color:inherit;margin-top:8px">לחיבור, באפליקציית הנוכחות</a>'}${Vault.connected() && D ? '<button class="ghost" data-act="bk-check">לבדוק שהגיבוי תקין</button>' : ''}${Vault.fileHtml('ghost', 'note')}</div>`;
+}
+// Opens the two automatic copies for real and compares them with what is in the app now. Reads only.
+const sameSig = d => JSON.stringify(d, function (k, v) { return this === d.meta && UNDO_KEEP.includes(k) ? undefined : v; });
+async function checkBackup() {
+  if (!D) return;
+  if (!Vault.connected()) return toast(Vault.state().gh, 6000);
+  toast('פותח את הגיבויים ובודק…', 15000);
+  const cnt = x => `${x.chat.length} שורות מהקבוצה, ${(x.manual || []).length} ידניות, ${(x.fixed || []).length} קבועות`;
+  const line = (d, t) => { const same = sameSig(d) === undoSig(); return {ok: same, t: `נפתח בהצלחה. נוצר: ${new Date(t).toLocaleString('he-IL')}.<br>${cnt(d)}.<br><b>${same ? 'זהה בדיוק למה שיש באפליקציה' : 'שונה ממה שיש באפליקציה. כנראה יש שינוי שעוד לא נכנס לגיבוי'}</b>`}; };
+  const good = d => { if (!d || !d.cfg || !Array.isArray(d.chat)) throw new Error('bad'); return d; };
+  let file, git;
+  try {      // the file first: the browser may ask for permission, and only right after a tap
+    const h = await new Promise((res, rej) => { const q = indexedDB.open('vault-files', 1); q.onupgradeneeded = () => q.result.createObjectStore('h'); q.onerror = () => rej(q.error);
+      q.onsuccess = () => { const g = q.result.transaction('h').objectStore('h').get('kesef'); g.onsuccess = () => { q.result.close(); res(g.result); }; g.onerror = () => rej(g.error); }; });
+    if (!h) file = {ok: false, t: 'עוד לא נבחר קובץ קבוע, ולכן אי אפשר לבדוק אותו מכאן. בוחרים אותו פעם אחת במסך הגיבוי.'};
+    else if (h.queryPermission && await h.queryPermission({mode: 'readwrite'}) !== 'granted' && await h.requestPermission({mode: 'readwrite'}) !== 'granted') file = {ok: false, t: 'לא ניתן אישור לקרוא את הקובץ, ולכן הוא לא נבדק.'};
+    else { const f = JSON.parse(await (await h.getFile()).text()); file = line(good(await Vault.unlock(f)), f.t); }
+  } catch (e) { file = {ok: false, t: e && e.name === 'NotFoundError' ? 'הקובץ נמחק או הועבר. צריך לבחור שוב במסך הגיבוי.' : 'הקובץ לא נפתח. כדאי לבחור קובץ חדש במסך הגיבוי.'}; }
+  try {
+    await Vault.now();
+    const l = await Vault.list(), x = l.find(y => y.mine) || l[0];
+    git = x ? line(good(await Vault.unlock(x.file)), x.t) : {ok: false, t: 'לא נמצא עותק בגיטהאב.'};
+  } catch (e) { git = {ok: false, t: e && e.code === 'net' ? 'אין חיבור לאינטרנט, ולכן לא נבדק.' : e && e.code === 'password' ? 'העותק נעול בסיסמה אחרת מזו שבמכשיר.' : 'לא הצלחתי לפתוח את העותק. כדאי לבדוק את החיבור באפליקציית הנוכחות.'}; }
+  toast('הבדיקה הסתיימה');
+  const box = (n, r) => `<div class="card" style="padding:12px 14px;margin:8px 0;line-height:1.6"><b style="color:var(--${r.ok ? 'green' : 'red'})">${n}: ${r.ok ? 'תקין' : 'לא אושר'}</b><p class="note" style="margin:4px 0 0">${r.t}</p></div>`;
+  openSheet(() => `${head('בדיקת הגיבוי')}<p class="note" style="margin-top:0">עכשיו באפליקציה: ${cnt(D)}.</p>${box('העותק בגיטהאב', git)}${box('הקובץ במכשיר', file)}
+    <p class="note">הגיבויים לא תלויים בווטסאפ. גם אם הקבוצה נעלמת, מה שכבר יובא נשאר באפליקציה ובהם. מה שנכתב בקבוצה ועוד לא יובא לא נמצא כאן.</p>`);
 }
 async function autoRestore() {
   if (!Vault.connected()) return toast(Vault.state().gh, 6000);
@@ -2740,6 +2844,13 @@ const ACT = {
   dismiss: el => { S.dismissed.add(el.dataset.id); render(); },
   stale: () => staleSheet(),
   'stale-ok': () => { S.dismissed.add('stale'); closeSheet(); render(); },
+  'stay-del': el => {
+    if (!el.dataset.sure) { el.dataset.sure = 1; el.textContent = 'בטוח? לחיצה נוספת מסירה'; return; }
+    const x = new Set(S.stay || []), n = D.chat.length; D.chat = D.chat.filter(o => !x.has(o.id)); S.stay = [];
+    save(true, {undo: true}); const c = el.closest('#stay-card'); if (c) c.innerHTML = `<b>${n - D.chat.length} שורות הוסרו</b>`; render();
+  },
+  remind: () => remindSheet(),
+  'bk-check': () => checkBackup(),
   settings: () => settingsSheet(),
   themes: () => themeSheet(),
   settheme: el => {
@@ -2889,7 +3000,7 @@ window.addEventListener('popstate', () => {
   setTimeout(() => { if (!guardActive) pushGuard(); }, 2200);
 });
 /* =============== installed app: share target + updates =============== */
-const APP_VERSION = '4.4';
+const APP_VERSION = '4.5';
 async function importPendingShare() {
   let c; try { c = await caches.open('shared'); } catch { return; }
   const fr = await c.match('./shared-file'), ir = await c.match('./shared-info');
@@ -2942,7 +3053,8 @@ async function checkUpdate(auto) {
   setTimeout(() => { if (S.waitingSW || swReg.waiting || swReg.installing) { if (swReg.waiting && !S.waitingSW) showUpdate(swReg.waiting); toast('יש גרסה חדשה – ההודעה מופיעה למעלה'); } else toast(`אין גרסה חדשה. מותקנת גרסה ${APP_VERSION}`); }, 2500);
 }
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').then(reg => { swReg = reg; watchUpdate(reg); if (IS_RELOAD) checkUpdate(true); }).catch(() => {});
+  navigator.serviceWorker.register('sw.js').then(reg => { swReg = reg; watchUpdate(reg); if (rmGet().on) remindRegister().catch(() => {}); if (IS_RELOAD) checkUpdate(true); }).catch(() => {});
+  navigator.serviceWorker.addEventListener('message', ev => { if (ev.data === 'open-stale' && D && !stack.length) staleSheet(); });
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (S.updating && !reloading) { reloading = true; location.reload(); } });
 }
 /* =============== app lock: 4-digit code + fingerprint =============== */
@@ -3115,8 +3227,11 @@ addEventListener('pointerdown', shieldOff, true);   // safety net: touching the 
   if (D) { insS(); lastJSON = JSON.stringify(D); lastSig = undoSig(); }
   autoStart();
   const sharedNow = new URLSearchParams(location.search).has('shared');
-  if (sharedNow) history.replaceState(null, '', location.pathname);
+  const staleNow = !sharedNow && new URLSearchParams(location.search).has('stale');      // opened from the reminder
+  if (sharedNow || staleNow) history.replaceState(null, '', location.pathname);
+  remindSync();
+  const after = () => { render(); if (sharedNow) importPendingShare(); else if (staleNow && D) staleSheet(); };
   const s0 = ses.get(), awayTooLong = s0.hiddenAt && Date.now() - s0.hiddenAt >= (L.grace ?? 60) * 1000;
-  if (IS_RELOAD && s0.ok && !awayTooLong) { ses.set({ok: true}); render(); if (sharedNow) importPendingShare(); }
-  else requireUnlock(() => { render(); if (sharedNow) importPendingShare(); });
+  if (IS_RELOAD && s0.ok && !awayTooLong) { ses.set({ok: true}); after(); }
+  else requireUnlock(after);
 })();

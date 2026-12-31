@@ -717,6 +717,66 @@ def main():
         y = e("scrollY"); p5.locator('.top .udbar [data-act=undo]').click(); check('…and works there without moving the list', abs(e("scrollY") - y) < 1.5 and e("D.ov.q0.cat") is None, (y, e("scrollY")))
         check('back and forward: no script errors', not e5, e5[:3]); ctx5.close()
 
+        print('lost group, backup check, reminder')
+        import base64
+        b9 = p.chromium.launch(channel='chromium')      # the full browser: the light one has no notifications
+        ctx9 = b9.new_context(viewport={'width': 360, 'height': 780}, has_touch=True, permissions=['notifications']); p9 = ctx9.new_page(); e9 = []; p9.on('pageerror', lambda x: e9.append(str(x)))
+        store = {}      # an invented GitHub
+        def gh(route):
+            rq = route.request; path = rq.url.split('/contents/')[1].split('?')[0]
+            if rq.method == 'PUT': store[path] = base64.b64decode(json.loads(rq.post_data)['content']).decode(); return route.fulfill(status=201, json={})
+            if path in store: return route.fulfill(status=200, body=store[path])
+            l = [{'name': k.split('/')[-1], 'sha': 'x'} for k in store if k.startswith(path + '/')]
+            return route.fulfill(status=200 if l else 404, json=l)
+        ctx9.route('https://api.github.com/**', gh)
+        p9.goto(url); wait_js(p9, 'typeof render === "function" && document.querySelector("#app").innerHTML.length > 0'); e = p9.evaluate
+        CFG9 = "localStorage.setItem('attendanceSync_v1', JSON.stringify({owner: 'o', repo: 'r', token: 't', key: btoa('k'.repeat(32)), salt: btoa('salt')}))"
+        e(CFG9); e(SETUP)
+        IMP = "async t => { await importFile(new File([t], 'c.txt')); return D.chat.length; }"
+        LONG = "\n".join([CHAT] + [f"{d}/11/2026, 09:00 - שי: {d} סופר" for d in range(11, 21)])
+        n0 = e(IMP, LONG); e("stack.slice().forEach(x => closeSheet(x))")
+        # a new group, opened in the middle of a day that already has lines
+        NEW = "20/11/2026, 15:00 - שי יצר/ה את הקבוצה\n20/11/2026, 16:00 - שי: 44 פיצה\n22/11/2026, 10:00 - שי: 55 סופר"
+        n1 = e(IMP, NEW); check('a new group: everything from the old one stays, also from the same day', n1 == n0 + 2 and p9.locator('#stay-card').count() == 0, (n0, n1)); e("stack.slice().forEach(x => closeSheet(x))")
+        # WhatsApp back from an old backup: a hole in the middle of the chat
+        HOLE = "\n".join(CHAT.split("\n")[:2] + ["23/11/2026, 10:00 - שי: 66 סופר"])
+        n2 = e(IMP, HOLE); p9.wait_for_timeout(300); check('a chat with a hole: nothing is removed, and it says so', n2 == n1 + 1 and '15 שורות' in p9.locator('#stay-card').inner_text(), (n1, n2))
+       e("stack.slice().forEach(x => closeSheet(x))")
+        p9.wait_for_timeout(300); n3 = e(IMP, HOLE); check('importing it again: still there, and not asked twice', n3 == n2 and p9.locator('#stay-card').count() == 0, (n2, n3)); e("stack.slice().forEach(x => closeSheet(x))")
+        n4 = e(IMP, LONG.replace("20/11/2026, 09:00 - שי: 20 סופר", "20/11/2026, 09:01 - שי: שלום") + "\n" + NEW.split("\n", 1)[1] + "\n23/11/2026, 10:00 - שי: 66 סופר"); check('the lines come back in a full chat: no duplicates', n4 == n3 and e("new Set(D.chat.map(i => i.id)).size") == n4, (n3, n4)); e("stack.slice().forEach(x => closeSheet(x))")
+        n5 = e(IMP, "\n".join(x for x in (LONG + "\n" + NEW.split("\n", 1)[1] + "\n23/11/2026, 10:00 - שי: 66 סופר").split("\n") if '15 סופר' not in x)); check('one message deleted in the group: removed as before', n5 == n4 - 1, (n4, n5)); e("stack.slice().forEach(x => closeSheet(x))")
+        # backup check: no file chosen, then a damaged and a good one (a real handle, from the browser's private folder)
+        e("checkBackup()"); wait_js(p9, "!!document.querySelector('.sheet') && document.querySelector('.sheet').innerText.includes('בדיקת הגיבוי')"); tx = p9.locator('.sheet').last.inner_text()
+        check('backup check: the GitHub copy is opened and is identical; no file is said plainly', 'העותק בגיטהאב: תקין' in tx and 'זהה בדיוק' in tx and 'הקובץ במכשיר: לא אושר' in tx and 'עוד לא נבחר' in tx, tx)
+        check('the copy in GitHub is not readable', store and all('סופר' not in v and '"amount"' not in v for v in store.values()))
+        PUT9 = """async good => { const r = await navigator.storage.getDirectory(), h = await r.getFileHandle('g.json', {create: true}), w = await h.createWritable(); await w.write(good ? good : '{'); await w.close();
+            const db = await new Promise(res => { const q = indexedDB.open('vault-files', 1); q.onsuccess = () => res(q.result); }); await new Promise(res => { const t = db.transaction('h', 'readwrite'); t.objectStore('h').put(h, 'kesef'); t.oncomplete = res; }); db.close(); }"""
+        def bk():
+            e("stack.slice().forEach(x => closeSheet(x))"); p9.wait_for_timeout(300); e("checkBackup()"); wait_js(p9, "!!document.querySelector('.sheet') && document.querySelector('.sheet').innerText.includes('בדיקת הגיבוי')"); return p9.locator('.sheet').last.inner_text()
+        e(PUT9, ''); tx = bk(); check('a damaged file is reported', 'הקובץ במכשיר: לא אושר' in tx and 'לא נפתח' in tx, tx)
+        e(PUT9, list(store.values())[0]); tx = bk(); check('a good file: both copies are fine', tx.count('תקין') == 2, tx); p9.wait_for_timeout(300);
+        # everything on the phone is gone, and comes back from GitHub
+        want = e("undoSig()"); e("(() => { stack.slice().forEach(x => closeSheet(x)); wipeStore(); D = null; render(); })()"); p9.wait_for_timeout(300); p9.reload(); wait_js(p9, 'typeof render === "function" && !!document.querySelector("[data-act=autorestore]")')
+        check('after a full wipe the app is empty and offers the automatic backup', e("D === null")); p9.locator('[data-act=autorestore]').click(); p9.locator('[data-av="0"]').click(); p9.locator('#rs-go').click(); p9.wait_for_timeout(400)
+        check('restored from GitHub: identical', e("undoSig()") == want)
+        # the reminder
+        sw = lambda: e("caches.open('remind-kesef').then(c => c.match('./remind')).then(r => r.json())")
+        e("remindSheet()"); wait_js(p9, "!!document.querySelector('#rm-state')"); check('the reminder is off until turned on', 'כבויה' in p9.locator('#rm-state').inner_text() and p9.locator('#rm-on').count() == 1, p9.locator('#rm-state').inner_text())
+        p9.locator('#rm-on').click(); wait_js(p9, "!!document.querySelector('#rm-off')"); check('turned on: saved for the background check', sw()['on'] is True and sw()['days'] == 3, sw()); p9.wait_for_timeout(300);
+        cdp = ctx9.new_cdp_session(p9); regs = []; cdp.on('ServiceWorker.workerRegistrationUpdated', lambda m: regs.extend(m['registrations'])); cdp.send('ServiceWorker.enable'); p9.wait_for_timeout(500)
+        org = url.rsplit('/', 1)[0]
+        def fire(): cdp.send('ServiceWorker.dispatchPeriodicSyncEvent', {'origin': org, 'registrationId': regs[-1]['registrationId'], 'tag': 'kesef-remind'}); p9.wait_for_timeout(700)
+        notes = lambda: e("navigator.serviceWorker.ready.then(r => r.getNotifications()).then(l => l.map(n => n.body))")
+        age = lambda d: e("async d => { D.meta.lastImport.at = Date.now() - d * 864e5; save(false); await new Promise(r => setTimeout(r, 200)); }", d)
+        age(1); fire(); check('one day without an import: no notification', notes() == [], notes())
+        age(3.2); fire(); check('three days: a notification, without amounts', notes() == ["3 ימים בלי ייבוא מהקבוצה. כדאי לייצא את הצ'אט לאפליקציה"], notes())
+        e("navigator.serviceWorker.ready.then(r => r.getNotifications()).then(l => l.forEach(n => n.close()))"); fire(); check('not again on the same day', notes() == [], notes())
+        e("caches.open('remind-kesef').then(c => c.put('./remind-log', new Response('{}')))"); fire(); check('…and again later', len(notes()) == 1); age(0); p9.wait_for_timeout(300); check('an import takes the notification away', notes() == [], notes())
+        e("stack.slice().forEach(x => closeSheet(x))"); p9.wait_for_timeout(300); e("remindSheet()"); wait_js(p9, "!!document.querySelector('#rm-state')"); print('   state:', p9.locator('#rm-state').inner_text())
+        check('nothing is wider than the screen', e("document.documentElement.scrollWidth") <= 360)
+        p9.goto(url + '?stale=1'); wait_js(p9, "!!document.querySelector('.sheet')"); check('a tap on the reminder opens the export steps', 'ייצוא צ\'אט' in p9.locator('.sheet').inner_text())
+        check('lost group, backup check, reminder: no script errors', not e9, e9[:3]); b9.close()
+
         print('one icon for the phone, whatever the design')
         ctx3 = b.new_context(); p3 = ctx3.new_page(); p3.goto(url); p3.wait_for_timeout(1500); p3.reload(); p3.wait_for_timeout(1500)
         p3.evaluate("ACT.settheme({dataset: {t: 'card'}})"); p3.wait_for_timeout(400)
